@@ -1107,6 +1107,8 @@ static void queue_watch(void)
     level = lv;
 }
 
+void bo3_s4_mark_finished(void);
+
 /* S1 sync spike: TAKEDAWN_S1_NETDUMP=1, how often each word of the other
  * player's network car (racers[1], class 0x1AB0 bytes) changes while racing:
  * after 1200 flips, "S1 netcar" lines with offset:changes. Words that change
@@ -1169,6 +1171,7 @@ static void lobby_watch(void)
     queue_watch();
     race_log();
     s1_netdump();
+    bo3_s4_mark_finished();
     state_log();
     kick_tick();
     bo3_react_tick();               /* BO-352: the resend and received reactions */
@@ -1804,4 +1807,52 @@ void bo3_s1_racers(void (*gen)(void))
     MEM32(world + 0x12B7C4u) = k;
     xnet_hle_log("S1 racers: %u network, %u AI added, %u in all (desc %08x key %08x:%08x)", net, k, c, desc,
                  MEM32(desc + 0x10u), MEM32(desc + 0x14u));
+}
+
+/* S4 spike: TAKEDAWN_S4_MEDAL=<event>:<medal> (medal 1 bronze .. 3 gold): at
+ * the first profile evaluation (sub_0001BF80 PAL, eax the profile) after an
+ * online race finished, the medal is made the profile's pending one as the
+ * title's own result code does (sub_0001E0E0: +0x380 the event, +0x384 the
+ * medal, +0x385 1 the race table, only when better than +0x386 + event), so
+ * the evaluation stores it and the online autosave writes it.
+ * TAKEDAWN_S4_PEEK=<event>: log the stored medal at every evaluation. */
+static int s_s4_finished;
+void bo3_s4_mark_finished(void)
+{
+    if (MEM32(BO3_VA(0x0073A1D0u, 0x0073A4E0u, 0x0073A580u) + 0x134Cu) == 3 && !s_s4_finished) {
+        s_s4_finished = 1;
+        xnet_hle_log("S4 race finished: the next evaluation takes the medal");
+    }
+}
+
+void bo3_s4_evaluate(void (*gen)(void))
+{
+    static int ev = -2, md, pk = -2, done;
+    uint32_t prof = g_eax;
+    if (ev == -2) {
+        const char *e = getenv("TAKEDAWN_S4_MEDAL");
+        ev = -1;
+        if (e && sscanf(e, "%d:%d", &ev, &md) != 2)
+            ev = -1;
+        e = getenv("TAKEDAWN_S4_PEEK");
+        pk = e ? atoi(e) : -1;
+    }
+    if (prof >= 0x10000u && prof < 0x04000000u) {
+        if (ev >= 0 && ev < 73 && s_s4_finished && !done) {
+            int8_t had = (int8_t)MEM8(prof + 0x386u + (uint32_t)ev);
+            done = 1;
+            if (md > had) {
+                MEM32(prof + 0x380u) = (uint32_t)ev;
+                MEM8(prof + 0x384u) = (uint8_t)md;
+                MEM8(prof + 0x385u) = 1;
+            }
+            gen();
+            xnet_hle_log("S4 medal: event %d had %d, asked %d, now %d (profile %08x)", ev, had, md,
+                         (int8_t)MEM8(prof + 0x386u + (uint32_t)ev), prof);
+            return;
+        }
+        if (pk >= 0 && pk < 73)
+            xnet_hle_log("S4 peek: event %d medal %d", pk, (int8_t)MEM8(prof + 0x386u + (uint32_t)pk));
+    }
+    gen();
 }

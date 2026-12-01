@@ -26,6 +26,17 @@ burst race 120 12; hb race 120 12
 # S1 only needs the car count: RACE_SECS of racing, then stop (a full online
 # race ran past 15 min headless). RACE_SECS=0: wait for the autopilot's result.
 if [ "${RACE_SECS:-90}" = 0 ]; then wait_count '\[AUTOPILOT\] result' 1 || true; note "result"
+  # AFTER_RESULT=1: A on both copies every 15 s (results, Continue To Lobby,
+  # the points) until both have saved after the race, at most 5 min
+  if [ "${AFTER_RESULT:-0}" = 1 ]; then
+    t=$(date +%s)
+    until grep -aqE 'the save before|back to the lobby' "$D/log.txt" && grep -aqE 'the save before|back to the lobby' "$H/log.txt"; do
+      alive; [ $(( $(date +%s) - t )) -gt 300 ] && { note "no save on both after 300 s"; break; }
+      press a:400 0; echo a:400 >> "$H/cmds.txt"; sleep 15
+    done
+    note "after result: $(grep -ac '\[SAVE\] the save before' "$D/log.txt") / $(grep -ac '\[SAVE\] the save before' "$H/log.txt") saves"
+    wait_flips 200
+  fi
 else t=$(date +%s); while [ $(( $(date +%s) - t )) -lt "${RACE_SECS:-90}" ]; do alive; sleep 2; done; note "raced ${RACE_SECS:-90} s"; fi
 wait_flips 200; collect_bursts
 : > "$H/stop"

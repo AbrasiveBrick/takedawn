@@ -93,3 +93,28 @@ Found so far:
 Next when this resumes: the receive path that writes +0x19C0 / +0x1A50 (a
 watch on those words, then its caller), the 48-byte record's layout, then
 the guest feeding 4 network cars from host AI states.
+
+## S3: where a career medal is written (PAL)
+
+- The results code (sub_00062170, at 0x622D8) turns the place into a medal:
+  1st -> 3 (gold), 2nd -> 2, 3rd -> 1, else 0; -1 = never played. Profile
+  pointer [0x44D2DC] (NTSC 0x44CFBC).
+- sub_0001E0E0 (esi profile, ebx medal) looks the current event up by its
+  key ([0x463F28] + 0x34, then +8 / +0xC) in the race table (sub_00158170)
+  or the crash table (sub_001579C0) and, only when better than the stored
+  one, makes it pending: +0x380 the event, +0x384 the medal, +0x385 1 race /
+  0 crash. The race table is profile +0x386 (73 events: the ids of
+  PrgData.bin), the crash table +0x3CF.
+- sub_0001BF80 (eax profile; stay.c's st_points_end calls it after an online
+  race) stores the pending medal through sub_0001BD00 and keeps the old one
+  at +0x498 / +0x499.
+
+## S4: a medal written after an online race is saved (2026-12-01)
+
+TAKEDAWN_S4_MEDAL=0:2 (online.c bo3_s4_evaluate, wrapping sub_0001BF80):
+two copies, a 1-lap online Single Race with 4 local AI (places 4/6 and 6/6),
+the medal made pending at the first evaluation after the finish. Both
+copies: "S4 medal: event 0 had -1, asked 2, now 2", then the online
+autosave ("Profile 1: replaced") and back to the lobby (stay together).
+Booting the host's save again offline (peek.sh): "S4 peek: event 0 medal 2".
+The region page counts golds only (0/55 still, a silver).

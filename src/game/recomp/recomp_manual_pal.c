@@ -19,6 +19,12 @@ extern void bo3_s1_racers(void (*gen)(void));
 
 void sub_001AAFB0(void) { bo3_s1_racers(sub_001AAFB0_gen); }   /* S1 spike, PAL only */
 
+/* S4 spike: a medal into the profile at its evaluation (../online.c bo3_s4_evaluate). */
+extern void sub_0001BF80_gen(void);
+extern void bo3_s4_evaluate(void (*gen)(void));
+
+void sub_0001BF80(void) { bo3_s4_evaluate(sub_0001BF80_gen); }   /* S4 spike, PAL only */
+
 /* Custom music (BO-108, BO-230): NTSC-U sub_001D0554, sub_0030211F,
  * sub_001537C0, sub_00155420. */
 extern void sub_001D0874_gen(void);

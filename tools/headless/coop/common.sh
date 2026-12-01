@@ -3,7 +3,7 @@ S=${S:-$W/build/coop-runs/s1}
 source $W/tools/headless/scene_lib.sh
 source $W/tools/headless/td3_lib.sh
 source $W/tools/headless/td4_lib.sh
-mkdir -p $S; export REPO=$W BIN=${BIN:-$W/bin/burnout3} SAVES=none RECOMP_PB_BACKEND=vulkan SCENE_TIMEOUT=300
+mkdir -p $S; export REPO=$W BIN=${BIN:-$W/bin/burnout3} SAVES=none RECOMP_PB_BACKEND=vulkan SCENE_TIMEOUT=${SCENE_TIMEOUT:-300}
 # fresh save root <name>: copy of the user's save
 fresh_root() {
     local R=$S/root$1 U="$HOME/.local/share/takedawn pal"
