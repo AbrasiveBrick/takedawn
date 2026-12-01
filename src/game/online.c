@@ -1107,11 +1107,68 @@ static void queue_watch(void)
     level = lv;
 }
 
+/* S1 sync spike: TAKEDAWN_S1_NETDUMP=1, how often each word of the other
+ * player's network car (racers[1], class 0x1AB0 bytes) changes while racing:
+ * after 1200 flips, "S1 netcar" lines with offset:changes. Words that change
+ * every flip are the car's own prediction; words that change about as often
+ * as the title's car messages arrive are what its receive path writes. */
+static void s1_netdump(void)
+{
+    static int on = -1, flips, done;
+    static uint32_t prev[0x1AB0 / 4], cnt[0x1AB0 / 4], car0;
+    uint32_t car, i;
+    if (on < 0) {
+        const char *e = getenv("TAKEDAWN_S1_NETDUMP");
+        on = e && *e && *e != '0';
+    }
+    if (!on || done || MEM32(BO3_VA(0x0073A1D0u, 0x0073A4E0u, 0x0073A580u) + 0x134Cu) != 2)
+        return;
+    car = MEM32(BO3_VA(0x0073A1A8u, 0x0073A4B8u, 0x0073A558u) + 4u);
+    if (car < 0x10000u || car >= 0x04000000u)
+        return;
+    if (car != car0) {
+        car0 = car;
+        flips = 0;
+        memset(cnt, 0, sizeof cnt);
+        memcpy(prev, HP(car), sizeof prev);
+        return;
+    }
+    for (i = 0; i < 0x1AB0u / 4u; i++) {
+        uint32_t v = MEM32(car + 4u * i);
+        if (v != prev[i]) {
+            cnt[i]++;
+            prev[i] = v;
+        }
+    }
+    if (++flips < 1200)
+        return;
+    done = 1;
+    {
+        char line[400];
+        int o = 0;
+        line[0] = 0;
+        xnet_hle_log("S1 netcar %08x vt %08x over %d flips:", car, MEM32(car), flips);
+        for (i = 0; i < 0x1AB0u / 4u; i++) {
+            if (!cnt[i])
+                continue;
+            append(line, sizeof line, &o, " %x:%u", 4u * i, cnt[i]);
+            if (o > 300) {
+                xnet_hle_log("S1 netcar%s", line);
+                o = 0;
+                line[0] = 0;
+            }
+        }
+        if (o)
+            xnet_hle_log("S1 netcar%s", line);
+    }
+}
+
 static void lobby_watch(void)
 {
     link_watch();
     queue_watch();
     race_log();
+    s1_netdump();
     state_log();
     kick_tick();
     bo3_react_tick();               /* BO-352: the resend and received reactions */
