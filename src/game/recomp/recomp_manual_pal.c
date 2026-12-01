@@ -13,6 +13,12 @@
 #include "../traffic_bp.h"
 #include "../hirefresh.h"
 
+/* S1 spike: AI rivals in an online race (../online.c bo3_s1_racers). */
+extern void sub_001AAFB0_gen(void);
+extern void bo3_s1_racers(void (*gen)(void));
+
+void sub_001AAFB0(void) { bo3_s1_racers(sub_001AAFB0_gen); }   /* S1 spike, PAL only */
+
 /* Custom music (BO-108, BO-230): NTSC-U sub_001D0554, sub_0030211F,
  * sub_001537C0, sub_00155420. */
 extern void sub_001D0874_gen(void);

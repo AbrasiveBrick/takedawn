@@ -962,6 +962,18 @@ static void race_log(void)
 #endif
     if (ms - last < 2000)
         return;
+    if (!last) {
+        /* S1 spike: the stage and its mode object, their vtables and the
+         * car counts sub_00017570 hands sub_001AAFB0 (+0xA8 players, +0xAC
+         * AI, +0xB0 network) */
+        uint32_t st = MEM32(BO3_VA(0x4D5370u, 0x4D5690u, 0x4D5730u)), mo = st ? MEM32(st + 0x1B8u) : 0;
+        if (st >= 0x10000u && st < 0x04000000u)
+            xnet_hle_log("S1 stage %08x vt %08x a8 %d ac %d b0 %d", st, MEM32(st), (int)MEM32(st + 0xA8u),
+                         (int)MEM32(st + 0xACu), (int)MEM32(st + 0xB0u));
+        if (mo >= 0x10000u && mo < 0x04000000u)
+            xnet_hle_log("S1 mode %08x vt %08x a8 %d ac %d b0 %d", mo, MEM32(mo), (int)MEM32(mo + 0xA8u),
+                         (int)MEM32(mo + 0xACu), (int)MEM32(mo + 0xB0u));
+    }
     last = ms;
     nr = MEM32(BO3_VA(0x0073A19Cu, 0x0073A4ACu, 0x0073A54Cu));
     for (i = 0; i < nr && i < 8; i++) {
@@ -1691,4 +1703,48 @@ void bo3_online_init(void)
         xnet_hle_log("no LAN lobby found: this copy runs one");
         set_env("RECOMP_ONLINE_SERVER", "127.0.0.1");
     }
+}
+
+/* S1 spike (World Tour co-op): TAKEDAWN_S1_AI=n (1..4) adds n AI rivals to
+ * an online race. sub_001AAFB0 (PAL; NTSC-U sub_001AAC90's neighbour, eax the
+ * world, ecx the network car count, edx the AI count, [esp+4] the players)
+ * builds the racer list from sub_00017570's setup descriptor (esi): with
+ * network cars (online) it lists only the humans (the local car, then the
+ * network cars) and never an AI car; without, the players and then edx AI
+ * cars from the pool at world + 0x130790 (0x2470 each). Here, online: the
+ * descriptor's AI count (+0xAC, which sub_00017570's AI loop reads after this
+ * call) and each AI's car key (+0x20 + 8k, player 1's from +0x10) and colour
+ * (+0x80 + 4k) are set, the title's list is made, then the AI cars appended
+ * as the offline branch does (slot, +0x19BC its index, count). */
+void bo3_s1_racers(void (*gen)(void))
+{
+    static int n = -1;
+    uint32_t world = g_eax, net = g_ecx, desc = g_esi, k, c;
+    if (n < 0) {
+        const char *e = getenv("TAKEDAWN_S1_AI");
+        n = e ? atoi(e) : 0;
+        if (n < 0) n = 0;
+        if (n > 4) n = 4;
+    }
+    if (!n || (int32_t)net <= 0 || desc < 0x10000u || desc >= 0x04000000u) {
+        gen();
+        return;
+    }
+    MEM32(desc + 0xACu) = (uint32_t)n;
+    for (k = 0; k < (uint32_t)n; k++) {
+        MEM32(desc + 0x20u + 8u * k) = MEM32(desc + 0x10u);
+        MEM32(desc + 0x24u + 8u * k) = MEM32(desc + 0x14u);
+        MEM8(desc + 0x80u + 4u * k) = (uint8_t)((k + 1u) & 7u);
+    }
+    gen();
+    c = MEM32(world + 0x12B79Cu);
+    for (k = 0; k < (uint32_t)n && c < 6u; k++, c++) {
+        uint32_t car = world + 0x130790u + k * 0x2470u;
+        MEM32(world + 0x12B7A8u + 4u * c) = car;
+        MEM8(car + 0x19BCu) = (uint8_t)c;
+    }
+    MEM32(world + 0x12B79Cu) = c;
+    MEM32(world + 0x12B7C4u) = k;
+    xnet_hle_log("S1 racers: %u network, %u AI added, %u in all (desc %08x key %08x:%08x)", net, k, c, desc,
+                 MEM32(desc + 0x10u), MEM32(desc + 0x14u));
 }
