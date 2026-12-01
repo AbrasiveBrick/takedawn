@@ -1907,6 +1907,14 @@ void bo3_quickplay_lobby_frame(uint32_t scr)
     int k, act, secs = 0;
     s_cd_seconds = 0;
     bo3_quickplay_host_start_sync(scr);    /* every game, BO-384 */
+    if (bo3_coopwt_on() && !s_host_game && g_xbox_mem_offset && xnet_hle_lobby_view_get(&lv) && lv.np > 0 &&
+        !strcmp(lv.name[0], xnet_hle_gamertag())) {
+        /* World Tour co-op's host (a CREATE GAME game): the HELLOs and the
+         * event's pick; the player starts the race (held until the guest has
+         * the event, bo3_vote_holds_start) */
+        bo3_coopwt_host_frame(scr, lv.np <= 8 ? lv.np : 0, MEM8(scr + 0x13ACu) == 0x01u);
+        return;
+    }
     if (!s_host_game || !g_xbox_mem_offset || !xnet_hle_lobby_view_get(&lv))
         return;
     memset(&in, 0, sizeof in);

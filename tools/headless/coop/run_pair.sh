@@ -25,7 +25,12 @@ report() {
       for o in host guest; do echo "-- $o driver"; tail -n 3 "$S/$o.out" 2>/dev/null; done
     } | tee "$S/watchdog.txt"
 }
-trap killall_copies EXIT
+LOBBY_BIN=${LOBBY_BIN:-$(cd "$HERE/../../.." && pwd)/build/lobby/takedawn-lobby}
+[ -x "$LOBBY_BIN" ] || { echo "no $LOBBY_BIN: cmake -S tools/lobby -B build/lobby -G Ninja && cmake --build build/lobby"; exit 2; }
+"$LOBBY_BIN" --port "${LOBBY_PORT:-31810}" --bind 127.0.0.1 --public 127.0.0.1 > "$S/lobby.log" 2>&1 & LP=$!
+sleep 1
+kill -0 "$LP" 2>/dev/null || { echo "the local lobby did not start:"; cat "$S/lobby.log"; exit 2; }
+trap 'killall_copies; kill $LP 2>/dev/null' EXIT
 T0=$(date +%s)
 echo "start $1 (mode keys '${MODE_KEYS}') $(date +%H:%M)"
 "$HERE/${HOST_SH:-host.sh}" > "$S/host.out" 2>&1 & HP=$!

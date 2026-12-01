@@ -11,3 +11,8 @@ fresh_root() {
     cp -r "$U/UDATA" "$R/"; cp --sparse=always "$U/Partition0.img" "$U/Partition5.img" "$R/"
     ln -sfn "$U/Game" "$R/Game"; ln -sfn "$U/generated-mods" "$R/generated-mods"
 }
+# Never the public lobby: TAKEDAWN_ONLINE=lan went to the project's public
+# server (vps4954) when no LAN lobby answered. run_pair.sh starts a lobby of
+# its own on this machine (build/lobby/takedawn-lobby) at LOBBY_PORT.
+LOBBY_PORT=${LOBBY_PORT:-31810}
+NET_ENV="TAKEDAWN_ONLINE=1 RECOMP_ONLINE_SERVER=127.0.0.1:$LOBBY_PORT TAKEDAWN_UPNP=0"
