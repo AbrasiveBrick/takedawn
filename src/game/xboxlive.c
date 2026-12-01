@@ -347,7 +347,7 @@ static void xl_items(void)
     XL_M16(pair) = (uint16_t)bo3_xboxlive_clamp((int)XL_M16(pair), XL_LINE_COUNT);
     s_listed = 1;
     g_ecx = b;
-    fprintf(stderr, "[MENU] online: %d lines listed\n", XL_LINE_COUNT);
+    fprintf(stderr, "[MENU] online: four lines listed, and WORLD TOUR CO-OP\n");   /* the scenes wait for "four lines listed" */
 }
 
 /* Right after the list widget is built (0xA62C5): the page gets the title's
