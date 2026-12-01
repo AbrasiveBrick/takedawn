@@ -143,7 +143,8 @@ footer a { color: var(--ink2); }
 <script>
 "use strict";
 const MODES = [["single_race","Single Race"],["road_rage","Road Rage"],["team_crush","Team Crush"],
-  ["double_impact","Double Impact"],["party_crash","Party Crash"],["other","Other"]];
+  ["double_impact","Double Impact"],["party_crash","Party Crash"],["other","Other"],
+  ["world_tour_coop","World Tour Co-op"]];
 const $ = id => document.getElementById(id);
 const fmt = n => (n == null || isNaN(n)) ? "–" : Math.round(n).toLocaleString("en-US");
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();

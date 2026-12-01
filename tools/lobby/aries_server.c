@@ -186,6 +186,7 @@ typedef struct {
     int nkicked;
     int priv;                   /* made with TKCODE: pass holds the code; listed for that code only */
     char code[CODE_MAX + 1];    /* the game's code (TKCODE at gcre), "" none; a public one with TKPUBLIC=1 */
+    int coop;                   /* TKCOOP=1 at gcre: a World Tour co-op game (sent back in its records) */
     long long t_ms;             /* created (now_ms): older games are offered first */
     int players[MAX_PLAYERS];   /* session indices; [0] is the host */
     int np;
@@ -449,14 +450,21 @@ static time_t mono_s(void) { return (time_t)(now_ms() / 1000); }
  * every minute). A restart on the same day carries on from current.json
  * (a player seen before and after the restart then counts twice). */
 
-#define N_MODES 6               /* Single Race, Road Rage, Team Crush, Double Impact, Party Crash, other */
+/* Single Race, Road Rage, Team Crush, Double Impact, Party Crash (PARAMS[2]
+ * 0..4), other, then World Tour Co-op (TKCOOP=1, whatever its PARAMS). New
+ * buckets go at the end: the files are keyed by name, so a day written with
+ * fewer buckets reads with the new ones at 0. */
+#define N_MODES 7
+#define MODE_OTHER 5
+#define MODE_COOP 6
 #define N_CC (26 * 26 + 1)      /* countries: AA..ZZ, and the last one "??" (not known) */
 #define CC_UNKNOWN (N_CC - 1)
 #define ST_LINE_MAX 32768       /* one day's line, every country included */
 #define ST_SET_MAX ((size_t)1 << 20)
 #define ST_WRITE_SECS 60
 static const char *const k_mode[N_MODES] = {
-    "single_race", "road_rage", "team_crush", "double_impact", "party_crash", "other"
+    "single_race", "road_rage", "team_crush", "double_impact", "party_crash", "other",
+    "world_tour_coop"
 };
 
 typedef struct {
@@ -1123,7 +1131,7 @@ static void st_free(void)
     s_st.set_cap = s_st.set_n = 0;
 }
 
-static int mode_of(const char *params)
+static int mode_of_params(const char *params)
 {
     const char *p = params;
     char *e;
@@ -1132,11 +1140,18 @@ static int mode_of(const char *params)
     for (i = 0; i < 2; i++) {
         p = strchr(p, ',');
         if (!p)
-            return N_MODES - 1;
+            return MODE_OTHER;
         p++;
     }
     v = strtol(p, &e, 10);
-    return e == p || v < 0 || v > 4 ? N_MODES - 1 : (int)v;
+    return e == p || v < 0 || v > 4 ? MODE_OTHER : (int)v;
+}
+
+/* a game's statistics bucket: a co-op game (TKCOOP=1) is counted as one
+ * whatever mode its PARAMS name */
+static int mode_of(int coop, const char *params)
+{
+    return coop ? MODE_COOP : mode_of_params(params);
 }
 
 /* cc: the session's country (geo_lookup), counted with a new unique player */
@@ -1178,13 +1193,13 @@ static void st_wait(int what)
     else s_st.waits_full++;
 }
 
-static void st_game_created(const char *params) { st_roll(); s_st.created[mode_of(params)]++; }
+static void st_game_created(int coop, const char *params) { st_roll(); s_st.created[mode_of(coop, params)]++; }
 
-static void st_game_started(const char *params, int players)
+static void st_game_started(int coop, const char *params, int players)
 {
     st_roll();
     s_st.games_started++;
-    s_st.started[mode_of(params)]++;
+    s_st.started[mode_of(coop, params)]++;
     if (players >= 1 && players <= MAX_PLAYERS)
         s_st.start_size[players]++;
 }
@@ -1209,7 +1224,8 @@ static void st_relay(int what, unsigned long bytes)
  * it as text, never as markup). */
 
 static const char *const k_mode_label[N_MODES] = {
-    "Single Race", "Road Rage", "Team Crush", "Double Impact", "Party Crash", "Other"
+    "Single Race", "Road Rage", "Team Crush", "Double Impact", "Party Crash", "Other",
+    "World Tour Co-op"
 };
 
 typedef struct { char *p; size_t n, cap; } jbuf_t;
@@ -1336,7 +1352,7 @@ static void st_write_public(void)
             ja(&j, "{\"name\":");
             j_str(&j, g->name, GAME_NAME_CUT);
             ja(&j, ",\"mode\":\"%s\",\"players\":%d,\"max\":%d,\"state\":\"%s\",\"locked\":%s}",
-               k_mode_label[mode_of(g->params)], g->np, mx, pass ? "racing" : "waiting",
+               k_mode_label[mode_of(g->coop, g->params)], g->np, mx, pass ? "racing" : "waiting",
                g->pass[0] ? "true" : "false");
             listed++;
         }
@@ -1526,6 +1542,7 @@ static const char *validate(const char *cmd, const char *body)
         OPT("ROOM", v_int(v, -2147483648LL, 4294967295LL));
         OPT("TKCODE", v_code(v));
         OPT("TKPUBLIC", v_int(v, 0, 1));
+        OPT("TKCOOP", v_int(v, 0, 1));
     } else if (!memcmp(cmd, "gjoi", 4)) {
         OPT("IDENT", v_int(v, -2147483648LL, 4294967295LL));
         OPT("NAME", v_name(v, GAME_NAME_MAX));
@@ -1805,6 +1822,7 @@ typedef struct {
     char gid[13];
     char name[64], code[CODE_MAX + 1];
     int priv;                   /* a private game: visible to its code only */
+    int coop;                   /* the game was a World Tour co-op one (TKCOOP=1) */
     int crowd;                  /* made by a load-tool player (--crowd-test): only they see it (BO-366) */
     char host[32];
     char params[256], custflags[48];    /* the game's: a browse search lists the race as a game (BO-372) */
@@ -2267,6 +2285,7 @@ static void race_started(const game_t *g)
         snprintf(r->name, sizeof r->name, "%s", g->name);
         snprintf(r->code, sizeof r->code, "%s", g->code);
         r->priv = g->priv;
+        r->coop = g->coop;
         r->crowd = g->crowd;
         snprintf(r->host, sizeof r->host, "%s", s_sess[g->players[0]].name);
         snprintf(r->params, sizeof r->params, "%s", g->params);
@@ -2572,6 +2591,8 @@ static void game_rec(body_t *b, const game_t *g, int mode, int viewer)
     kv_i(b, "COUNT", g->np); kv_s(b, "MINSIZE", g->minsize); kv_s(b, "MAXSIZE", g->maxsize);
     kv_i(b, "NUMPART", 1); kv_s(b, "PARTSIZE0", g->maxsize); kv_s(b, "PARTPARAMS0", "");
     kv_s(b, "WHEN", "2004.9.7-0:00:00"); kv_i(b, "SEED", (long)g->ident * 7919L);
+    if (g->coop)
+        kv_i(b, "TKCOOP", 1);
     if (mode == REC_MEMBER && g->secret[0])
         kv_s(b, "TKSECRET", g->secret);
     if (mode == REC_MEMBER && g->secret[0] && s_cfg.relay_port)
@@ -3476,6 +3497,8 @@ static void race_rec(body_t *b, const race_t *r)
     kv_i(b, "COUNT", r->nmember); kv_s(b, "MINSIZE", "2"); kv_i(b, "MAXSIZE", race_cap(r));
     kv_i(b, "NUMPART", 1); kv_i(b, "PARTSIZE0", race_cap(r)); kv_s(b, "PARTPARAMS0", "");
     kv_s(b, "WHEN", "2004.9.7-0:00:00"); kv_i(b, "SEED", (long)r->ident * 7919L);
+    if (r->coop)
+        kv_i(b, "TKCOOP", 1);
     for (i = 0; i < r->nmember && i < MAX_PLAYERS; i++) {
         snprintf(k, sizeof k, "OPID%d", i);    kv_i(b, k, 0);
         snprintf(k, sizeof k, "OPPO%d", i);    kv_s(b, k, r->member[i]);
@@ -3973,6 +3996,11 @@ static void handle(int si, const char *cmd, const char *body)
                 field(body, "PASS", g->pass, sizeof g->pass);
         }
         g->t_ms = now_ms();
+        /* TKCOOP=1: a World Tour co-op game (a newer client's, coded and
+         * private, MAXSIZE 2). Listed like any other game of its kind; it
+         * only changes the statistics bucket and rides along in its records
+         * (an old client never sends it, and skips it when it sees it). */
+        g->coop = field(body, "TKCOOP", v, sizeof v) && !strcmp(v, "1");
         field(body, "PARAMS", g->params, sizeof g->params);
         if (field(body, "SYSFLAGS", v, sizeof v) && v[0]) {
             /* Only the server sets "started" (bit 19), with gsta. */
@@ -4003,7 +4031,7 @@ static void handle(int si, const char *cmd, const char *body)
         g->np = 1;
         g->crowd = s->crowd;
         s->game = g->ident;
-        st_game_created(g->params);
+        st_game_created(g->coop, g->params);
         race_link(si, g);               /* before the answer: its record says who is still on the way (TKCOMING) */
         game_rec(&b, g, REC_MEMBER, si);
         reply(si, "gcre", &b);
@@ -4276,7 +4304,7 @@ static void handle(int si, const char *cmd, const char *body)
                     s_sess[g->players[i]].race_at = time(NULL);
             }
             logs_(s, "game %d gid=%s started by %s", g->ident, g->gid, s->name);
-            st_game_started(g->params, g->np);
+            st_game_started(g->coop, g->params, g->np);
             race_started(g);
         } else {
             reply(si, "gsta", &b);

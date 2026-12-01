@@ -154,7 +154,7 @@ static const char k_stats_page[] =
     "var b=$(\042today\042);b.textContent=\042\042;kv(b,\042Sign-ins\042,t.signins);kv(b,\042Different players\042,t.unique_players);kv(b,\042Most players at once\042,t.peak_players);\n"
     "kv(b,\042Games created\042,t.games_created);kv(b,\042Races started\042,t.games_started);kv(b,\042Results reported\042,t.race_results);\n"
     "var m=$(\042modes\042),mx=1;m.textContent=\042\042;t.by_mode.forEach(function(x){mx=Math.max(mx,x.created)});\n"
-    "t.by_mode.forEach(function(x){if(x.mode===\042Other\042&&!x.created)return;var row=el(\042div\042,\042bar\042),s=el(\042span\042);\n"
+    "t.by_mode.forEach(function(x){if((x.mode===\042Other\042||x.mode===\042World Tour Co-op\042)&&!x.created)return;var row=el(\042div\042,\042bar\042),s=el(\042span\042);\n"
     "s.appendChild(el(\042span\042,0,x.mode));s.appendChild(el(\042b\042,0,x.created+\042 created, \042+x.started+\042 started\042));row.appendChild(s);\n"
     "var f=el(\042div\042);f.style.width=Math.round(x.created/mx*100)+\042%\042;row.appendChild(f);m.appendChild(row)});\n"
     "chart(d)}\n"

@@ -34,7 +34,7 @@ static const char *const k_keys[] = {
     "ADDR", "PORT", "GTAG", "NAME", "PERS", "XUID", "IDENT", "START", "COUNT", "PASS", "PARAMS",
     "USERPARAMS", "SYSFLAGS", "CUSTFLAGS", "MINSIZE", "MAXSIZE", "ROOM", "MASK", "SKEY", "TKSECRET",
     "TKCODE", "TKCODE", "TKCODE", "TKONLINE", "TKFOO", "TKID", "TKID", "KICK", "KICK", "TKNAME",
-    "TKWAITFOR", "TKWAITFOR",
+    "TKWAITFOR", "TKWAITFOR", "TKPUBLIC", "TKCOOP", "TKCOOP",
 };
 static const char *const k_vals[] = {
     "Alice", "Bob", "", "a", "0123456789abcde", "0123456789abcdef", "a=b", "x y", "\x1b[0m", "caf\xc3\xa9",
@@ -73,6 +73,7 @@ static const char *good_val(const char *key)
     if (!strcmp(key, "XUID")) { static const char *const xs[] = { "$0123456789abcdef", "$0500000a77241111", "$0500000a77242222", "$0600000a77243333" }; return pick(xs, 4); }
     if (!strcmp(key, "TKID")) return rnd() % 5 ? "1" : "0";
     if (!strcmp(key, "PASS")) return rnd() % 4 ? "" : "pw";
+    if (!strcmp(key, "TKCOOP") || !strcmp(key, "TKPUBLIC")) return rnd() % 3 ? "1" : "0";
     if (!strcmp(key, "TKCODE")) {
         static const char *const cd[] = { "KZ7MQ", "kz7mq", "ABC12", "ZZZ", "", "k7x" };
         return pick(cd, 6);
@@ -266,16 +267,20 @@ static void check(const char *what)
                 }
         }
     }
-    {   /* private games: never in a search without a code; a search with a code finds only theirs */
+    {   /* private games: never in a search without a code; a search with a code finds only the games
+         * made with it (private, or public with TKPUBLIC=1) */
         int idx[8], n, q;
         n = search_games("", idx, -1, NULL);
         for (q = 0; q < n; q++)
             if (s_games[idx[q]].priv) { printf("BAD %s: a search without a code lists a private game\n", what); s_bad++; }
         for (i = 0; i < MAX_GAMES; i++)
-            if (s_games[i].used && s_games[i].priv) {
-                n = search_games(s_games[i].pass, idx, -1, NULL);
+            if (s_games[i].used && s_games[i].code[0]) {
+                if (s_games[i].priv && strcmp(s_games[i].pass, s_games[i].code)) {
+                    printf("BAD %s: a private game's password is not its code\n", what); s_bad++;
+                }
+                n = search_games(s_games[i].code, idx, -1, NULL);
                 for (q = 0; q < n; q++)
-                    if (!s_games[idx[q]].priv || strcmp(s_games[idx[q]].pass, s_games[i].pass)) {
+                    if (strcmp(s_games[idx[q]].code, s_games[i].code)) {
                         printf("BAD %s: a search with a code lists another game\n", what); s_bad++;
                     }
             }
@@ -414,6 +419,52 @@ static void check_relay(void)
         }
 }
 
+/* TKCOOP (World Tour co-op): a gcre with a bad value makes no game; one
+ * with a key the server does not know makes it like any other (what lets an
+ * older server take a newer client's TKCOOP=1). Run through handle() on a
+ * signed-in session of its own. */
+static int coop_try(const char *extra, int *coop)
+{
+    char body[512];
+    const game_t *g;
+    int made;
+    new_sess(0);
+    if (!s_sess[0].authed) {
+        s_sess[0].authed = 1;
+        s_players++;
+        snprintf(s_sess[0].name, sizeof s_sess[0].name, "P0");
+        s_sess[0].room = 1;
+    }
+    snprintf(body, sizeof body, "NAME=Tour\nPASS=\nPARAMS=1,2,0,3,\nMINSIZE=2\nMAXSIZE=2\nSYSFLAGS=0\nROOM=1\nTKCODE=TW7QZ\n%s", extra);
+    handle(0, "gcre", body);
+    g = s_sess[0].used && s_sess[0].game ? game_by_ident(s_sess[0].game) : NULL;
+    made = g != NULL;
+    *coop = g ? g->coop : -1;
+    if (s_sess[0].used)
+        drop(0);
+    drain();
+    check("coop");
+    return made;
+}
+
+static void coop_cases(void)
+{
+    static const char *const bad[] = {
+        "TKCOOP=2\n", "TKCOOP=-1\n", "TKCOOP=yes\n", "TKCOOP=01x\n", "TKCOOP=1 \n", "TKCOOP=4294967297\n",
+        "TKCOOP=\x01\n", "TKCOOP=0.5\n",
+    };
+    size_t k;
+    int coop;
+    for (k = 0; k < sizeof bad / sizeof bad[0]; k++)
+        CHECK_F(!coop_try(bad[k], &coop));                          /* rejected: no game */
+    CHECK_F(coop_try("TKCOOP=1\n", &coop) && coop == 1);
+    CHECK_F(coop_try("TKCOOP=0\n", &coop) && coop == 0);
+    CHECK_F(coop_try("", &coop) && coop == 0);                      /* an old client */
+    CHECK_F(coop_try("TKSOMEDAY=7\nTKCOOP=1\n", &coop) && coop == 1); /* an unknown key: accepted */
+    CHECK_F(coop_try("ZZNEWKEY=whatever it is\n", &coop) && coop == 0);
+    CHECK_F(!validate("gcre", "TKNOTYET=\x7f\x01\n") && !strcmp(validate("gcre", "TKCOOP=9\n"), "TKCOOP"));
+}
+
 int main(int argc, char **argv)
 {
     long iters = argc > 1 ? atol(argv[1]) : 200000, it, drops = 0, handled = 0, wire = 0;
@@ -455,6 +506,7 @@ int main(int argc, char **argv)
         for (i = 0; i < 3; i++) { synth_free(&s_sess[i]); memset(&s_sess[i], 0, sizeof s_sess[i]); }
         memset(g, 0, sizeof *g);
     }
+    coop_cases();
     for (i = 0; i < NS; i++)
         new_sess(i);
     for (it = 0; it < iters; it++) {

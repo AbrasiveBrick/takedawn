@@ -148,7 +148,7 @@ var pv=n.games_private|0;if(pv)g.appendChild(el("div","sub sec2",pv+(pv>1?" priv
 var b=$("today");b.textContent="";kv(b,"Sign-ins",t.signins);kv(b,"Different players",t.unique_players);kv(b,"Most players at once",t.peak_players);
 kv(b,"Games created",t.games_created);kv(b,"Races started",t.games_started);kv(b,"Results reported",t.race_results);
 var m=$("modes"),mx=1;m.textContent="";t.by_mode.forEach(function(x){mx=Math.max(mx,x.created)});
-t.by_mode.forEach(function(x){if(x.mode==="Other"&&!x.created)return;var row=el("div","bar"),s=el("span");
+t.by_mode.forEach(function(x){if((x.mode==="Other"||x.mode==="World Tour Co-op")&&!x.created)return;var row=el("div","bar"),s=el("span");
 s.appendChild(el("span",0,x.mode));s.appendChild(el("b",0,x.created+" created, "+x.started+" started"));row.appendChild(s);
 var f=el("div");f.style.width=Math.round(x.created/mx*100)+"%";row.appendChild(f);m.appendChild(row)});
 chart(d)}

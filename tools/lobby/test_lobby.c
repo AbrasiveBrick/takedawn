@@ -103,9 +103,9 @@ static void test_stats(void)
     CHECK(y == 2026 && m == 10 && d == 31);
     CHECK(days_from_civil(1970, 1, 1) == 0 && days_from_civil(2000, 2, 29) == 11016);
 
-    CHECK(mode_of("-1622913024,0,0,16842788,50331648,-994224003,0,0,0,") == 0);
-    CHECK(mode_of("1,2,1,3") == 1 && mode_of("1,2,2,") == 2 && mode_of("1,2,3,") == 3 && mode_of("1,2,4,") == 4);
-    CHECK(mode_of("1,2,9,") == 5 && mode_of("1,2") == 5 && mode_of("") == 5 && mode_of("1,2,x") == 5);
+    CHECK(mode_of(0, "-1622913024,0,0,16842788,50331648,-994224003,0,0,0,") == 0);
+    CHECK(mode_of(0, "1,2,1,3") == 1 && mode_of(0, "1,2,2,") == 2 && mode_of(0, "1,2,3,") == 3 && mode_of(0, "1,2,4,") == 4);
+    CHECK(mode_of(0, "1,2,9,") == 5 && mode_of(0, "1,2") == 5 && mode_of(0, "") == 5 && mode_of(0, "1,2,x") == 5);
 
     snprintf(g_dir, sizeof g_dir, "%s", "/tmp/takedawn-lobby-test-XXXXXX");
     CHECK(mkdtemp(g_dir) != NULL);
@@ -120,8 +120,8 @@ static void test_stats(void)
     st_signin("Alice"); st_signin("ALICE"); st_signin("Bob"); st_signin("alice");
     st_player("Bob");                      /* pers with the same name */
     st_refused();
-    st_game_created("0,0,0,"); st_game_created("0,0,2,"); st_game_created("0,0,4,");
-    st_game_started("0,0,2,", 2); st_game_started("0,0,0,", 6);
+    st_game_created(0, "0,0,0,"); st_game_created(0, "0,0,2,"); st_game_created(0, "0,0,4,");
+    st_game_started(0, "0,0,2,", 2); st_game_started(0, "0,0,0,", 6);
     st_result(); st_result(); st_result();
     CHECK(s_st.signins == 4 && s_st.set_n == 2);
     CHECK(s_st.peak_sessions == 3 && s_st.peak_players == 2);
@@ -4832,6 +4832,160 @@ static void test_relay(void)
     rmdir(g_dir);
 }
 
+/* ── World Tour co-op (TKCOOP=1): a coded private CREATE GAME of two ── */
+
+static void test_coop(void)
+{
+    aries_config c;
+    char names[20][48], code[4], b[8192], p[400], dir[256], gsave[256];
+    int h, fr, st, third, i, id = 0, coop = 0;
+    unsigned long c0, s0, single0;
+    long d0 = days_from_civil(2026, 11, 20);
+    FILE *f;
+
+    /* the key: 0 or 1; any other value is a bad request. A key the server
+     * does not know is not (what lets an older server take TKCOOP) */
+    CHECK(!validate("gcre", "NAME=x\nTKCODE=TW7QZ\nTKCOOP=1\nMAXSIZE=2\n") && !validate("gcre", "NAME=x\nTKCOOP=0\n") &&
+          !validate("gcre", "NAME=x\nTKCOOP=\n"));
+    CHECK(!strcmp(validate("gcre", "NAME=x\nTKCOOP=2\n"), "TKCOOP") && !strcmp(validate("gcre", "NAME=x\nTKCOOP=-1\n"), "TKCOOP") &&
+          !strcmp(validate("gcre", "NAME=x\nTKCOOP=yes\n"), "TKCOOP"));
+    CHECK(!validate("gcre", "NAME=x\nTKSOMEDAY=7\nTKCOOP=1\n") && !validate("gcre", "NAME=x\nZZNEW=\001\002\n"));
+    CHECK(mode_of(1, "1,2,0,3,") == MODE_COOP && mode_of(1, "") == MODE_COOP && mode_of(0, "1,2,1,") == 1);
+    CHECK(!strcmp(k_mode[MODE_OTHER], "other") && !strcmp(k_mode_label[MODE_OTHER], "Other") &&
+          !strcmp(k_mode[MODE_COOP], "world_tour_coop") && !strcmp(k_mode_label[MODE_COOP], "World Tour Co-op"));
+
+    /* an old stats file (six buckets, no co-op one) loads: today's counts
+     * carry on, the new bucket starts at 0, and the next write has all seven */
+    snprintf(dir, sizeof dir, "%s", "/tmp/takedawn-lobby-coop-XXXXXX");
+    CHECK(mkdtemp(dir) != NULL);
+    s_cfg.log = quiet;
+    s_clock = fake_clock;
+    g_now = (time_t)d0 * 86400 + 7200;
+    s_nsess = s_players = 0;
+    snprintf(p, sizeof p, "%s/current.json", dir);
+    f = fopen(p, "wb");
+    fprintf(f, "{\"date\":\"2026-11-20\",\"connections\":9,\"refused_full\":0,\"signins\":7,\"unique_players\":4,"
+               "\"peak_sessions\":5,\"peak_players\":4,\"games_created\":10,\"created_single_race\":3,"
+               "\"created_road_rage\":2,\"created_team_crush\":1,\"created_double_impact\":1,\"created_party_crash\":1,"
+               "\"created_other\":2,\"games_started\":6,\"started_single_race\":2,\"started_road_rage\":1,"
+               "\"started_team_crush\":1,\"started_double_impact\":0,\"started_party_crash\":1,\"started_other\":1,"
+               "\"race_results\":4,\"countries\":{},\"sessions_now\":0,\"players_now\":0,\"updated\":1}\n");
+    fclose(f);
+    snprintf(p, sizeof p, "%s/daily.jsonl", dir);
+    f = fopen(p, "wb");
+    fprintf(f, "{\"date\":\"2026-11-19\",\"signins\":3,\"games_created\":2,\"created_single_race\":1,\"created_other\":1,"
+               "\"games_started\":1,\"started_other\":1}\n");
+    fclose(f);
+    st_init(dir, NULL, NULL);
+    CHECK(s_st.day == d0 && s_st.signins == 7 && s_st.created[0] == 3 && s_st.created[1] == 2 &&
+          s_st.created[MODE_OTHER] == 2 && s_st.started[MODE_OTHER] == 1 && s_st.created[MODE_COOP] == 0 &&
+          s_st.started[MODE_COOP] == 0);
+    CHECK(s_nhist == 1 && s_hist[0].created[MODE_OTHER] == 1 && s_hist[0].started[MODE_OTHER] == 1 &&
+          s_hist[0].created[MODE_COOP] == 0);
+    st_game_created(1, "1,2,0,3,"); st_game_started(1, "1,2,1,3,", 2);
+    st_game_created(0, "1,2,9,3,");
+    CHECK(s_st.created[MODE_COOP] == 1 && s_st.started[MODE_COOP] == 1 && s_st.created[0] == 3 &&
+          s_st.started[1] == 1 && s_st.created[MODE_OTHER] == 3);
+    g_now += 61;
+    st_roll();
+    snprintf(gsave, sizeof gsave, "%s", g_dir);
+    snprintf(g_dir, sizeof g_dir, "%s", dir);
+    slurp("current.json", b, sizeof b);
+    CHECK(strstr(b, "\"games_created\":12") && strstr(b, "\"created_other\":3") && strstr(b, "\"created_world_tour_coop\":1") &&
+          strstr(b, "\"started_world_tour_coop\":1") && strstr(b, "\"started_road_rage\":1"));
+    {
+        /* the public page's day: seven modes, Other where it was, the co-op one last */
+        jbuf_t j;
+        char jb[4096];
+        const char *o, *w;
+        j.p = jb; j.n = 0; j.cap = sizeof jb;
+        j_day(&j, &s_st, 1);
+        jb[j.n] = 0;
+        o = strstr(jb, "{\"mode\":\"Other\",\"created\":3,\"started\":1}");
+        w = strstr(jb, "{\"mode\":\"World Tour Co-op\",\"created\":1,\"started\":1}");
+        CHECK(o && w && o < w && strstr(jb, "\"games_created\":12"));
+    }
+    st_free();
+    rmfiles();
+    rmdir(dir);
+    snprintf(g_dir, sizeof g_dir, "%s", gsave);
+    s_stats_dir[0] = 0;
+    s_clock = NULL;
+
+    /* over sockets: made coded, private and for two; listed for its code only;
+     * TKCOOP=1 in every record of it, and in no other game's */
+    memset(&c, 0, sizeof c);
+    c.port = PORT;
+    c.bind_ip = "127.0.0.1";
+    c.public_ip = "127.0.0.1";
+    c.log = quiet;
+    c.max_sessions = 20;
+    c.max_games = 10;
+    CHECK(aries_start_thread(&c) == 0);
+    settle();
+    h = login_as("TourHost", "127.0.0.9", "");
+    fr = login_as("TourMate", "127.0.0.9", "");
+    st = login_as("TourStranger", "127.0.0.9", "");
+    third = login_as("TourThird", "127.0.0.9", "");
+    put(st, "move", "IDENT=1\n"); await(st, "move", NULL);
+    mkgame(st, "PlainRace", "");
+    CHECK(!strstr(g_body, "TKCOOP"));
+    c0 = s_st.created[MODE_COOP]; s0 = s_st.started[MODE_COOP]; single0 = s_st.created[0];
+    put(h, "gcre", "NAME=Tour\nPASS=\nPARAMS=1,2,0,3,\nMINSIZE=2\nMAXSIZE=2\nSYSFLAGS=0\nROOM=1\nTKCODE=tw7qz\nTKCOOP=1\n");
+    CHECK(await(h, "gcre", code) && !memcmp(code, "\0\0\0\0", 4) && body_has("TKCOOP", "1"));
+    for (i = 0; i < MAX_GAMES; i++)
+        if (s_games[i].used && !strcmp(s_games[i].name, "Tour")) {
+            coop = s_games[i].coop && s_games[i].priv && !strcmp(s_games[i].pass, "TW7QZ") && !strcmp(s_games[i].maxsize, "2");
+            id = s_games[i].ident;
+        }
+    CHECK(coop && id);
+    for (i = 0, coop = -1; i < MAX_GAMES; i++)
+        if (s_games[i].used && !strcmp(s_games[i].name, "PlainRace"))
+            coop = s_games[i].coop;
+    CHECK(coop == 0);
+    CHECK(s_st.created[MODE_COOP] == c0 + 1 && s_st.created[0] == single0);   /* counted as co-op, not by its PARAMS */
+    settle();
+    quiesce(st); quiesce(fr);
+    /* a search without its code: not listed (the plain game is) */
+    put(fr, "gsea", "START=0\nCOUNT=500\n");
+    CHECK(gam_names(fr, 600, names, 20) == 1 && !strcmp(names[0], "PlainRace"));
+    /* with its code: listed, the record says TKCOOP=1 */
+    put(fr, "gsea", "START=0\nCOUNT=500\nTKCODE=TW7QZ\n");
+    CHECK(await(fr, "+gam", NULL) && strstr(g_body, "NAME=Tour") && body_has("TKCOOP", "1"));
+    quiesce(fr);
+    put(fr, "gjoi", "NAME=Tour\nPASS=\nTKCODE=tw7qz\nUSERPARAMS=1,1,3,\n");
+    CHECK(await(fr, "gjoi", code) && !memcmp(code, "\0\0\0\0", 4) && body_has("TKCOOP", "1"));
+    /* two of two: the third, with the code, is not let in */
+    put(third, "gjoi", "NAME=Tour\nPASS=\nTKCODE=tw7qz\nUSERPARAMS=1,1,3,\n");
+    CHECK(await(third, "gjoi", code) && memcmp(code, "\0\0\0\0", 4));
+    quiesce(h); quiesce(fr);
+    put(h, "gsta", "");
+    CHECK(await(h, "gsta", NULL) && body_has("TKCOOP", "1"));
+    settle();
+    CHECK(s_st.started[MODE_COOP] == s0 + 1);
+    /* the record the game leaves when it starts (a race_t) keeps the key */
+    for (i = 0, coop = 0; i < MAX_GAMES; i++)
+        if (s_races[i].used && s_races[i].ident == id) {
+            body_t rb;
+            race_rec(&rb, &s_races[i]);
+            rb.b[rb.n] = 0;
+            coop = s_races[i].coop && strstr(rb.b, "TKCOOP=1") != NULL;
+        }
+    CHECK(coop);
+    {
+        race_t plain;
+        body_t rb;
+        memset(&plain, 0, sizeof plain);
+        plain.used = 1; plain.ident = 99; plain.nmember = 2; plain.maxsize = 6;
+        race_rec(&rb, &plain);
+        rb.b[rb.n] = 0;
+        CHECK(!strstr(rb.b, "TKCOOP"));
+    }
+    close(h); close(fr); close(st); close(third);
+    aries_stop();
+    settle();
+}
+
 int main(int argc, char **argv)
 {
     /* ./test_lobby [name ...] runs only those parts (stats server validators requests deadlines beacon
@@ -4842,7 +4996,7 @@ int main(int argc, char **argv)
         { "lease", test_lease }, { "kick", test_kick }, { "review", test_review_fixes }, { "codesec", test_code_security }, { "identity", test_identity }, { "ids", test_ids }, { "racing", test_racing_guards }, { "private", test_private_codes }, { "pushes", test_private_pushes }, { "public", test_public_codes }, { "room", test_room_entry }, { "crowd", test_crowd },
         { "startrec", test_start_record },
         { "bo352", test_bo352_server }, { "racers", test_racers }, { "auditc", test_audit_c }, { "racewait", test_racewait }, { "staywait", test_staywait }, { "racecrowd", test_racewait_crowd }, { "browse", test_browse },
-        { "countries", test_countries }, { "relay", test_relay },
+        { "countries", test_countries }, { "relay", test_relay }, { "coop", test_coop },
     };
     size_t k;
     int a;
