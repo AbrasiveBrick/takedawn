@@ -265,6 +265,16 @@ three requests:
   has the code. It is announced, listed and joined like any public game, and a
   search or join with the code finds it too (a join with the code needs no
   `PASS`). Its name is logged, its code is not.
+- `gcre` with `TKCOOP=1` (0 or 1; any other value is a bad request) marks a
+  World Tour co-op game. The client sends it with a code and no `TKPUBLIC`, and
+  with `MAXSIZE=2`, so the game is private and for two, listed and joined as
+  above. The server changes nothing else for it: it keeps the flag, sends
+  `TKCOOP=1` back in every record of the game (the `gcre` answer, `+gam`/`+mgm`
+  and the other pushes, `gjoi`, `gsta`, and the record a race leaves after it
+  starts), and counts it in the statistics as "World Tour Co-op" whatever mode its
+  `PARAMS` names. A game made without it carries no `TKCOOP` key. An old
+  client never sends it, and an old server takes the `gcre` anyway (a key it
+  does not know is skipped, not refused) and makes a plain private game.
 - `gsea` with `TKCODE=KZ7MQ` lists only the open games made with that code,
   private or public (a search without a code never lists a private game). Quick Match, which
   searches and then joins the first game by name, therefore lands in the
@@ -441,7 +451,8 @@ statistics. They are counts:
   signed in);
 - sign-ins, and unique players, per day;
 - games created per day by mode (Single Race, Road Rage, Team Crush, Double
-  Impact, Party Crash), games started per day (also by mode), and how many
+  Impact, Party Crash, Other, and World Tour Co-op for a game made with
+  `TKCOOP=1`, whatever its mode), games started per day (also by mode), and how many
   players were in each game when it started (1 to 8);
 - race results reported (the game's `rank` report, one per player and race);
 - connections turned away because the server was full;
@@ -478,9 +489,15 @@ A day looks like this (shortened):
 {"date":"2026-10-31","connections":412,"refused_full":0,"signins":131,"unique_players":47,
  "peak_sessions":9,"peak_players":6,"games_created":38,"created_single_race":30,
  "created_road_rage":3,"created_team_crush":1,"created_double_impact":1,
- "created_party_crash":2,"created_other":1,"games_started":25,"started_single_race":21,...,
- "race_results":44,"start_players_1":1,"start_players_2":19,"start_players_3":3,...}
+ "created_party_crash":2,"created_other":1,"created_world_tour_coop":0,"games_started":25,
+ "started_single_race":21,...,"race_results":44,"start_players_1":1,"start_players_2":19,...}
 ```
+
+The modes are keyed by name (`created_<mode>`, `started_<mode>`), so a new one
+only adds keys: a file written before `world_tour_coop` existed (six modes)
+loads with that count at 0, and the public page's `by_mode` list keeps its old
+order with "World Tour Co-op" at the end (the page leaves it out, like Other,
+on a day with none).
 
 The country needs a [DB-IP Lite](https://db-ip.com/db/download/ip-to-country-lite)
 country CSV (CC BY 4.0, a new one every month), given with `--geoip FILE` (or
