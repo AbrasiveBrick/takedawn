@@ -164,6 +164,8 @@ if(NOT ANDROID)
     add_subdirectory(tests/vote)
     # After a raced online game, back to one lobby (src/game/stay.c, Takedawn Online step 4).
     add_subdirectory(tests/stay)
+    # Co-op World Tour's event list, medals and messages (src/game/coop.c).
+    add_subdirectory(tests/coop)
     # The main menu's added lines' layout (src/game/mainquit.h, BO-352).
     add_subdirectory(tests/mainquit)
     # SELECT GAMERTAG without the account lines, the dashboard questions' YES (src/game/nodash.c).
