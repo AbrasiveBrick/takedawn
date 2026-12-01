@@ -1,0 +1,43 @@
+/*
+ * coopwt.h - World Tour co-op in the running game (coop.h has the rules).
+ *
+ * The host chooses WORLD TOUR CO-OP on the online page: a private game with a
+ * code (CREATE GAME's path, no TKPUBLIC, TKCOOP=1, two players), on the track
+ * of a Race event open on its profile. The partner joins with the code. In the
+ * lobby the copies swap HELLO (the events open on each profile) on the vote's
+ * side channel; the host picks the first Race event open on both and sends
+ * PICK, and the lobby's track becomes that event's. The race has the title's AI
+ * rivals, each copy its own (online.c, bo3_s1_racers). At the finish each copy
+ * sends its medal (its place: 1st gold, 2nd silver, 3rd bronze) and writes the
+ * better of the two to its own career (only ever raising it) before the
+ * online autosave after the results.
+ */
+#ifndef BO3_COOPWT_H
+#define BO3_COOPWT_H
+
+#include <stdint.h>
+
+/* the online page's WORLD TOUR CO-OP line was chosen: arm the host */
+void bo3_coopwt_host_create(void);
+/* this copy is in a co-op game (host, or a guest that got a HELLO) */
+int  bo3_coopwt_on(void);
+/* the create state's mode page (quickplay.c): 1 and the request's mode and
+ * track key when this create is the co-op host's */
+int  bo3_coopwt_request(uint32_t *mode, uint32_t *lo, uint32_t *hi);
+/* the gcre goes out with TKCOOP=1 (online.c tag_kick) */
+int  bo3_coopwt_tag(void);
+/* a side-channel packet of kind VK_COOP (vote.c's drain) */
+void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len);
+/* the host's lobby frame instead of the vote (vote.c): -1 not co-op, else as
+ * bo3_vote_host_frame (1 once the track is applied) */
+int  bo3_coopwt_host_frame(uint32_t scr, int players, int idle);
+/* the host's start waits for the guest to have the event */
+int  bo3_coopwt_holds_start(void);
+/* every flip (online.c): resends, the race's start and finish, the medal */
+void bo3_coopwt_flip(void);
+/* AI rivals for an online race (online.c bo3_s1_racers): how many */
+int  bo3_coopwt_ai(void);
+/* the copy left the game: co-op ends */
+void bo3_coopwt_end(const char *why);
+
+#endif

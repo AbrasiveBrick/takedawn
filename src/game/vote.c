@@ -294,6 +294,8 @@ int bo3_vote_note_step(int *ours, int ev, int box_open, int box_kind)
 #include "statustext.h"
 #include "languages.h"
 #include "xnet_hle.h"
+#include "coop.h"                   /* VK_COOP: World Tour co-op's packets */
+#include "coopwt.h"
 
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp, g_ebx, g_esi, g_edi, g_ebp, g_seh_ebp;
 extern ptrdiff_t g_xbox_mem_offset;
@@ -840,6 +842,20 @@ static void host_send(unsigned long long now)
 /* the winner into the request block, and the flag the options page's return
  * sets (sub_0006DD70): the lobby's next frame sends the update through the
  * title's own code, states 0xC and 0xD */
+/* a track key into the lobby's request and the race globals, and the flag
+ * the title's update sends it by (World Tour co-op's pick, coopwt.c) */
+int bo3_vote_apply_key(uint32_t scr, uint32_t lo, uint32_t hi)
+{
+    uint32_t b = scr + SC_BLOCK;
+    VT_M32(b + BLOCK_LO) = lo;
+    VT_M32(b + BLOCK_HI) = hi;
+    VT_M32(VT_RACE_LO) = lo;
+    VT_M32(VT_RACE_HI) = hi;
+    VT_M8(scr + SC_APPLY) = 1;
+    V_LOG("co-op: track %08X:%08X goes out by the title's update", lo, hi);
+    return 1;
+}
+
 static void host_apply(uint32_t scr)
 {
     uint32_t b = scr + SC_BLOCK, lo = VT_M32(VT_TRACKKEY + 8u * s_h.win_track), hi = VT_M32(VT_TRACKKEY + 8u * s_h.win_track + 4u);
@@ -879,6 +895,10 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
     unsigned long long now = vt_ms();
     uint32_t ids[VOTE_PLAYERS * 2];
     int n, ev;
+    if ((n = bo3_coopwt_host_frame(scr, players, idle)) >= 0) {
+        s_scr = scr;
+        return n;                   /* World Tour co-op: the host picks the event, no vote */
+    }
     if (s_novote)
         return -1;
     s_scr = scr;
@@ -957,6 +977,8 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
 
 int bo3_vote_holds_start(void)
 {
+    if (bo3_coopwt_holds_start())
+        return 1;
     return s_host && (s_h.phase == VP_VOTE || s_h.phase == VP_WIN);
 }
 
@@ -990,6 +1012,10 @@ void bo3_vote_lobby_frame(uint32_t scr)
     while (xnet_hle_vote_get(&from, d)) {
         uint8_t round, seq;
         int row;
+        if (d[0] == VK_COOP) {
+            bo3_coopwt_packet(from, d, VOTE_DATA);
+            continue;
+        }
         if (s_host) {
             if (bo3_vote_choice_read(d, &round, &row, &seq) && bo3_vote_host_choice(&s_h, from, round, row, seq))
                 V_LOG("host: a vote for row %d", row);
@@ -1066,7 +1092,8 @@ void bo3_vote_flip(void)
         return;
     /* nobody in a lobby reads these: never left for the next lobby to find */
     while (xnet_hle_vote_get(&from, d))
-        ;
+        if (d[0] == VK_COOP)
+            bo3_coopwt_packet(from, d, VOTE_DATA);     /* co-op's MEDAL comes in the race and on the results */
     if (!s_lobby_ms)
         return;
     /* the lobby has gone: nothing of the vote stays */

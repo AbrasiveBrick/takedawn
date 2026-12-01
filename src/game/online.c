@@ -51,6 +51,7 @@
 #include "unreach.h"
 #include "lobbystatus.h"
 #include "xboxlive.h"               /* CREATE GAME: a public game with a code */
+#include "coopwt.h"                 /* World Tour co-op: TKCOOP, the AI rivals, its flip */
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -417,8 +418,12 @@ static int tag_kick(const uint8_t *pkt, int n, uint8_t *out, int cap)
     int np, k, e, why;
     /* CREATE GAME's gcre: a public game with its code (xboxlive.h,
      * bo3_xboxlive_gcre_public); the toolkit adds the TKCODE line after this */
-    if (n >= 12 && !memcmp(pkt, "gcre", 4))
+    if (n >= 12 && !memcmp(pkt, "gcre", 4)) {
+        /* World Tour co-op: a private game (no TKPUBLIC) marked TKCOOP */
+        if (bo3_coopwt_tag())
+            return xl_add_line(pkt, n, "TKCOOP=1", out, cap);
         return bo3_xboxlive_gcre_public_now() ? xl_add_line(pkt, n, "TKPUBLIC=1", out, cap) : 0;
+    }
     /* BO-365: a search while QUICK PLAY waits for a race asks for that race
      * (TKWAITFOR, quickplay.c / racewait.h) */
     if (n >= 12 && !memcmp(pkt, "gsea", 4)) {
@@ -1100,6 +1105,7 @@ static void lobby_watch(void)
     link_watch();
     queue_watch();
     race_log();
+    bo3_coopwt_flip();
     state_log();
     kick_tick();
     bo3_react_tick();               /* BO-352: the resend and received reactions */
@@ -1691,4 +1697,50 @@ void bo3_online_init(void)
         xnet_hle_log("no LAN lobby found: this copy runs one");
         set_env("RECOMP_ONLINE_SERVER", "127.0.0.1");
     }
+}
+
+/* World Tour co-op's AI rivals in an online race. sub_001AAFB0 (PAL; eax the
+ * world, ecx the network car count, edx the AI count, [esp+4] the players)
+ * builds the racer list from sub_00017570's setup descriptor (esi): with
+ * network cars (online) it lists only the humans (the local car, then the
+ * network cars) and never an AI car; without, the players and then edx AI
+ * cars from the pool at world + 0x130790 (0x2470 each). Online with co-op
+ * (or TAKEDAWN_COOP_AI=n, a test): the descriptor's AI count (+0xAC, which
+ * sub_00017570's AI loop reads after this call to set the AI cars up) and
+ * each AI's car key (+0x20 + 8k, player 1's from +0x10) and colour (+0x80 +
+ * 4k) are set, the title's list is made, then the AI cars appended as the
+ * offline branch does (slot, +0x19BC its index, the count). Each copy runs its
+ * own rivals: they are not networked (tools/headless/coop/README.md). */
+void bo3_coop_racers(void (*gen)(void))
+{
+    static int env = -1;
+    uint32_t world = g_eax, net = g_ecx, desc = g_esi, k, c;
+    int n;
+    if (env < 0) {
+        const char *e = getenv("TAKEDAWN_COOP_AI");
+        env = e ? atoi(e) : 0;
+    }
+    n = env > 0 ? env : bo3_coopwt_ai();
+    if (n > 4)
+        n = 4;
+    if (n <= 0 || (int32_t)net <= 0 || desc < 0x10000u || desc >= 0x04000000u) {
+        gen();
+        return;
+    }
+    MEM32(desc + 0xACu) = (uint32_t)n;
+    for (k = 0; k < (uint32_t)n; k++) {
+        MEM32(desc + 0x20u + 8u * k) = MEM32(desc + 0x10u);
+        MEM32(desc + 0x24u + 8u * k) = MEM32(desc + 0x14u);
+        MEM8(desc + 0x80u + 4u * k) = (uint8_t)((k + 1u) & 7u);
+    }
+    gen();
+    c = MEM32(world + 0x12B79Cu);
+    for (k = 0; k < (uint32_t)n && c < 6u; k++, c++) {
+        uint32_t car = world + 0x130790u + k * 0x2470u;
+        MEM32(world + 0x12B7A8u + 4u * c) = car;
+        MEM8(car + 0x19BCu) = (uint8_t)c;
+    }
+    MEM32(world + 0x12B79Cu) = c;
+    MEM32(world + 0x12B7C4u) = k;
+    xnet_hle_log("[COOP] racers: %u network, %u AI, %u in all", net, k, c);
 }

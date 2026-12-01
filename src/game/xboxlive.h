@@ -11,7 +11,7 @@
 
 struct XBOX_GAMEPAD;            /* xinput_xbox.h; forward-declared (BO-352) */
 
-enum { XL_QUICK, XL_CREATE, XL_JOIN, XL_BROWSE, XL_LINE_COUNT };
+enum { XL_QUICK, XL_CREATE, XL_JOIN, XL_BROWSE, XL_COOP, XL_LINE_COUNT };   /* XL_COOP: WORLD TOUR CO-OP (coopwt.h) */
 /* The main menu's A on its XBOX LIVE line (line 3) opens, once a boot, the
  * title's Xbox Live notice (a one-button message box: European players on a
  * different television standard, or on the European discs 50 Hz / 60 Hz
