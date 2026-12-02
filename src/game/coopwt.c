@@ -36,6 +36,7 @@ extern void BO3_SUB(sub_0001BE60, sub_0001BF80, sub_0001BF70)(void);   /* CB3Pro
 #define CW_P_MEDALS    0x386u       /* the race table's medals, -1 never played */
 #define CW_CAR_PHASE   0x134Cu      /* 1 before the GO, 2 in play, 3 finished */
 #define CW_CAR_PLACE   0x10D0u      /* int16, 1 = first */
+#define CW_CAR_TAKEDOWNS 0x113Cu    /* the takedowns the HUD shows (its takedown handler, PAL sub_000261C0) */
 #define CW_AI          4            /* rivals in a co-op race */
 
 #define CW_LOG(...) do { char _m[300]; snprintf(_m, sizeof _m, __VA_ARGS__); \
@@ -60,19 +61,25 @@ static unsigned long long cw_clock(void *ctx) { (void)ctx; return cw_ms(); }
  * 8 groups at 0x28 (offset, count, 0x18 bytes each); a group's records are
  * 0x40 bytes with the event at +0x28: id, id2, type, stage list (file
  * offset), stage count. A stage is 0x20 bytes: the track key (lo, hi), a text
- * key, its number, the mode. Type 1 is Race (mode 0), 6 Road Rage (mode 1). */
+ * key, its number, the career mode. Type 1 is Race (mode 0), 7 Road Rage
+ * (mode 3); a Road Rage's takedown targets are in Data/stagehed.bin: records
+ * of 0x3E0 bytes, the stage's text key at +0x398, then three floats, gold,
+ * silver and bronze, at +0x3A0 (as the title's end of a career Road Rage
+ * reads them, PAL sub_00024510, from the current stage's record). */
 #define BO3_GAME_DIR "Burnout 3 Takedown"
 
-static FILE *cw_open_prg(void)
+static FILE *cw_open_data(const char *name)
 {
     char p[512];
     struct dirent *e;
     DIR *d;
-    FILE *f = fopen(BO3_GAME_DIR "/Data/PrgData.bin", "rb");
+    FILE *f;
+    snprintf(p, sizeof p, BO3_GAME_DIR "/Data/%s", name);
+    f = fopen(p, "rb");
     if (f || !(d = opendir(BO3_GAME_DIR "/Data")))
         return f;
     while (!f && (e = readdir(d)) != NULL)
-        if (!strcasecmp(e->d_name, "PrgData.bin")) {
+        if (!strcasecmp(e->d_name, name)) {
             snprintf(p, sizeof p, BO3_GAME_DIR "/Data/%s", e->d_name);
             f = fopen(p, "rb");
         }
@@ -94,13 +101,21 @@ static void cw_table(void)
     if (s_ntab >= 0)
         return;
     s_ntab = 0;
-    if (!(f = cw_open_prg())) {
+    if (!(f = cw_open_data("PrgData.bin"))) {
         CW_LOG("no Data/PrgData.bin: co-op has no events");
         return;
     }
+    uint8_t *sh = NULL;
+    size_t shn = 0;
+    FILE *fs;
     b = malloc(65536);
     n = b ? fread(b, 1, 65536, f) : 0;
     fclose(f);
+    if ((fs = cw_open_data("stagehed.bin")) != NULL) {
+        sh = malloc(1u << 20);
+        shn = sh ? fread(sh, 1, 1u << 20, fs) : 0;
+        fclose(fs);
+    }
     for (g = 0; b && g < 8; g++) {
         uint32_t off = rd32(b, n, 0x28u + 0x18u * (uint32_t)g), cnt = rd32(b, n, 0x2Cu + 0x18u * (uint32_t)g);
         if (off >= n || cnt > 64)
@@ -111,9 +126,9 @@ static void cw_table(void)
             coop_event_info *e;
             if (id >= CW_RACE_EVENTS || sc != 1 || sp + 0x20u > n || s_ntab >= COOP_MAX_EVENTS)
                 continue;
-            if (type != 1 && type != 6)
+            if (type != 1 && type != 7)
                 continue;
-            if (rd32(b, n, sp + 0x14) != (type == 1 ? 0u : 1u))
+            if (rd32(b, n, sp + 0x14) != (type == 1 ? 0u : 3u))
                 continue;
             e = &s_tab[s_ntab++];
             memset(e, 0, sizeof *e);
@@ -121,17 +136,42 @@ static void cw_table(void)
             e->type = type == 1 ? COOP_RACE : COOP_ROADRAGE;
             e->track_key = (uint64_t)rd32(b, n, sp) | (uint64_t)rd32(b, n, sp + 4) << 32;
             bo3_coop_limits_default(&e->limits);
+            if (type == 7) {
+                /* the stage's record in stagehed.bin: its text key at +0x398 */
+                uint8_t key[8];
+                size_t k;
+                memcpy(key, b + sp + 8, 8);
+                for (k = 0x278u + 0x398u; sh && k + 0x14u <= shn; k += 0x3E0u)
+                    if (!memcmp(sh + k, key, 8)) {
+                        float t[3];
+                        memcpy(t, sh + k + 8, 12);  /* gold, silver, bronze */
+                        if (t[0] >= 1.0f && t[0] < 1000.0f && t[1] >= 1.0f && t[2] >= 1.0f) {
+                            e->limits.takedowns[2] = (uint16_t)t[0];
+                            e->limits.takedowns[1] = (uint16_t)t[1];
+                            e->limits.takedowns[0] = (uint16_t)t[2];
+                        }
+                        break;
+                    }
+                if (!e->limits.takedowns[0]) {
+                    CW_LOG("event %u (Road Rage): no takedown targets found, left out", id);
+                    s_ntab--;
+                    continue;
+                }
+                CW_LOG("event %u (Road Rage): takedowns for gold %u, silver %u, bronze %u", id,
+                       e->limits.takedowns[2], e->limits.takedowns[1], e->limits.takedowns[0]);
+            }
             type == 1 ? races++ : rr++;
         }
     }
     free(b);
+    free(sh);
     CW_LOG("event table: %d races, %d road rages", races, rr);
 }
 
-/* v1: Race events only (Road Rage's takedown limits are not known yet) */
+/* Race events, and Road Rage events with their takedown targets */
 static int cw_offered(const coop_event_info *e)
 {
-    return e->type == COOP_RACE;
+    return e->type == COOP_RACE || (e->type == COOP_ROADRAGE && e->limits.takedowns[0]);
 }
 
 static void cw_open_bits(uint8_t out[COOP_BITMAP])
@@ -347,19 +387,31 @@ int bo3_coopwt_pool(uint8_t *tracks, int cap)
     for (k = 0; k < n; k++)
         CW_LOG("host: on offer, event %u (track %u%s)", e[k]->id, tracks[k], cw_stored(e[k]->id) >= COOP_GOLD ? ", gold already" : "");
     if (!n)
-        CW_LOG("no Race event is open on both careers");
+        CW_LOG("no Race or Road Rage event is open on both careers");
     return n;
 }
 
-void bo3_coopwt_voted(int track)
+#define CW_RACE_MODE BO3_VA(0x00463B00u, 0x00463E20u, 0x00463EC0u)   /* the race's mode (quickplay.c QP_RACE_MODE) */
+#define CW_SC_BLOCK  0x12E0u        /* the lobby screen's request block (vote.c SC_BLOCK) */
+
+void bo3_coopwt_voted(uint32_t scr, int track)
 {
     const coop_event_info *e[CW_ROWS];
     uint8_t t[CW_ROWS];
     int n = cw_candidates(e, t, CW_ROWS), k;
     for (k = 0; k < n; k++)
         if (t[k] == (uint8_t)track) {
+            uint32_t mode = (uint32_t)bo3_coop_mode(e[k]->type);
             if (bo3_coop_pick(&s_peer, e[k]))
-                CW_LOG("host: event %u picked (race %u), track %d", e[k]->id, s_peer.race, track);
+                CW_LOG("host: event %u picked (race %u), track %d, %s", e[k]->id, s_peer.race, track,
+                       e[k]->type == COOP_ROADRAGE ? "Road Rage" : "Race");
+            /* the event's online mode with its track, by the same update
+             * (the request block's +0x14 and the race's mode) */
+            if (scr && CW_M32(scr + CW_SC_BLOCK + 0x14u) != mode) {
+                CW_LOG("host: the game's mode %u -> %u", CW_M32(scr + CW_SC_BLOCK + 0x14u), mode);
+                CW_M32(scr + CW_SC_BLOCK + 0x14u) = mode;
+                CW_M32(CW_RACE_MODE) = mode;
+            }
             return;
         }
     CW_LOG("host: track %d is no candidate's: no pick", track);
@@ -395,11 +447,19 @@ void bo3_coopwt_flip(void)
         }
     }
     if (phase == 3 && s_started && !s_finished) {
-        int place = (int16_t)CW_M16(CW_CAR1 + CW_CAR_PLACE);
-        int medal = bo3_coop_medal(COOP_RACE, place, 0, NULL);
+        const coop_event_info *e = bo3_coop_find(s_tab, s_ntab > 0 ? s_ntab : 0, s_peer.pick.event);
+        int place = (int16_t)CW_M16(CW_CAR1 + CW_CAR_PLACE), medal;
+        int td = (int)CW_M32(CW_CAR1 + CW_CAR_TAKEDOWNS);
         s_finished = 1;
         s_started = 0;
-        CW_LOG("finished %d: medal %d", place, medal);
+        if (e && e->type == COOP_ROADRAGE) {
+            medal = bo3_coop_medal(COOP_ROADRAGE, 0, td, &e->limits);
+            CW_LOG("finished: %d takedowns (gold %u, silver %u, bronze %u): medal %d", td, e->limits.takedowns[2],
+                   e->limits.takedowns[1], e->limits.takedowns[0], medal);
+        } else {
+            medal = bo3_coop_medal(COOP_RACE, place, 0, NULL);
+            CW_LOG("finished %d: medal %d", place, medal);
+        }
         if (bo3_coop_finish(&s_peer, medal) == CE_DONE) {
             CW_LOG("medals: mine %d, the partner's %d, team %d", s_peer.mine, s_peer.theirs, s_peer.team);
             cw_write(s_peer.pick.event, s_peer.team);
