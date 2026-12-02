@@ -2,7 +2,7 @@
 """record.py <rundir> <framesdir> <stopfile>: a test run's video frames.
 
 Asks for a frame every STEP flips (2: 30 frames a second of game time) with
-'video' lines in <rundir>/bursts.txt, CHUNK frames each, a new one before the
+lines in <rundir>/video.txt (bursts.txt's format, never collected), CHUNK frames each, a new one before the
 last runs out (td3_lib.sh's feeder, running once the driver's first burst
 started it, puts the flips in dumpat.txt). Each fb_flip_NNNNN.bmp becomes
 <framesdir>/NNNNNN.jpg and the BMP goes, unless another burst asked for that
@@ -14,6 +14,7 @@ STEP, CHUNK = 2, 1500
 rd, out, stop = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(out, exist_ok=True)
 bursts = os.path.join(rd, 'bursts.txt')
+video = os.path.join(rd, 'video.txt')
 video_end = 0
 
 def cur_flip():
@@ -34,7 +35,7 @@ def feed():
     if not c or video_end - c > CHUNK * STEP // 2:
         return
     f0 = max(video_end, c + 30)
-    with open(bursts, 'a') as f:
+    with open(video, 'a') as f:
         f.write('video %d %d %d\n' % (f0, STEP, CHUNK))
     video_end = f0 + STEP * CHUNK
 
