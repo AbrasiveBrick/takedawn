@@ -24,9 +24,11 @@ wait_flips 150
 # the host's START: again every 20 s until the race is on (co-op holds it
 # until the guest has the event)
 t=$(date +%s)
+# (a START that lands in the race pauses it: none once the host's race module is up)
 until grep -aq 'cars step' "$D/log.txt"; do
   alive; [ $(( $(date +%s) - t )) -gt 400 ] && die "no race after 400 s"
-  echo start:400 >> "$H/cmds.txt"; note "host START"; sleep 20
+  grep -aqE 'mod=race|cars step' "$H/log.txt" || { echo start:400 >> "$H/cmds.txt"; note "host START"; }
+  sleep 20
 done
 note "racing"
 hb() { echo "burst $1 $2 $3" >> "$H/cmds.txt"; }
@@ -44,7 +46,7 @@ if [ "${RACE_SECS:-90}" = 0 ]; then wait_count '\[AUTOPILOT\] result' 1 || true;
     done_one() { awk '/\[COOP\] event [0-9]+: /{m=1} m && /Profile 1: replaced/{s=1} END{exit !(m&&s)}' "$1"; }
     until done_one "$D/log.txt" && done_one "$H/log.txt"; do
       alive; [ $(( $(date +%s) - t )) -gt "${AFTER_WAIT:-1500}" ] && { note "not both written and saved after ${AFTER_WAIT:-1500} s"; break; }
-      press a:400 0; echo a:400 >> "$H/cmds.txt"; sleep 15
+      press a:400 0; grep -aq "AUTOPILOT\] result" "$H/log.txt" && echo a:400 >> "$H/cmds.txt"; sleep 15
     done
     note "after result: guest $(grep -a '\[COOP\] event' "$D/log.txt" | tail -1), host $(grep -a '\[COOP\] event' "$H/log.txt" | tail -1)"
     wait_flips 200
