@@ -826,11 +826,13 @@ static int valid_tracks(uint8_t *out)
     return o;
 }
 
+static int s_solo;                  /* World Tour co-op: the host alone picks, the others get no box */
+
 static void host_send(unsigned long long now)
 {
     uint8_t d[VOTE_DATA];
     int i;
-    for (i = 1; i < s_h.np; i++) {
+    for (i = 1; i < s_h.np && !s_solo; i++) {
         bo3_vote_host_pack(&s_h, s_h.p[i].id, now, d);
         xnet_hle_vote_send(s_h.p[i].id, d);
     }
@@ -910,6 +912,7 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
      * careers. Only the host chooses: no other player is in the vote, so the
      * guest gets no box (its copy learns the event from PICK) */
     cw = bo3_coopwt_host_frame(scr, players, idle);
+    s_solo = cw > 0;
     if (cw == 0) {
         s_scr = scr;
         return 0;
@@ -957,7 +960,7 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
     }
     n = xnet_hle_vote_members(ids, (int)(sizeof ids / sizeof ids[0]));
     if (s_h.phase == VP_VOTE || s_h.phase == VP_WIN)
-        bo3_vote_host_players(&s_h, ids, cw > 0 ? 0 : n);   /* co-op: the host alone picks */
+        bo3_vote_host_players(&s_h, ids, n);
     ev = bo3_vote_host_tick(&s_h, now, s_valid, s_nvalid, &s_rng);
     if (ev == VH_WON) {
         V_LOG("host: winner row %d, track %u, tally %d %d %d %d", s_h.win_row, s_h.win_track, s_h.tally[0], s_h.tally[1],

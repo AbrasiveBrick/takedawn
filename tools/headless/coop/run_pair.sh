@@ -36,6 +36,13 @@ echo "start $1 (mode keys '${MODE_KEYS}') $(date +%H:%M)"
 "$HERE/${HOST_SH:-host.sh}" > "$S/host.out" 2>&1 & HP=$!
 sleep 60
 "$HERE/${GUEST_SH:-guest.sh}" > "$S/guest.out" 2>&1 & GP=$!
+# video of both copies (VIDEO=0: none): 30 frames a second of game time, 480p,
+# in $VIDEO_DIR/<name>-host.mp4 and -guest.mp4
+if [ "${VIDEO:-1}" = 1 ]; then
+    mkdir -p "$S/runH" "$S/runG"
+    python3 "$HERE/record.py" "$S/runH" "$S/frames-host" "$S/rec.stop" & RH=$!
+    python3 "$HERE/record.py" "$S/runG" "$S/frames-guest" "$S/rec.stop" & RG=$!
+fi
 last=$(progress); lt=$(date +%s); rc=1
 while :; do
     sleep 10
@@ -49,6 +56,17 @@ while :; do
     [ $(( now - T0 )) -gt "$HARD" ] && { report "hard timeout $HARD s"; break; }
 done
 killall_copies; sleep 3
+if [ "${VIDEO:-1}" = 1 ]; then
+    : > "$S/rec.stop"; wait "$RH" "$RG" 2>/dev/null
+    VD=${VIDEO_DIR:-$HOME/Videos/takedawn-coop-tests}; mkdir -p "$VD"
+    for w in host guest; do
+        ls "$S/frames-$w"/*.jpg > /dev/null 2>&1 || continue
+        ffmpeg -loglevel error -y -framerate 30 -pattern_type glob -i "$S/frames-$w/*.jpg" \
+            -vf "scale=-2:480,format=yuv420p" -c:v libx264 -preset medium -crf 30 -movflags +faststart \
+            "$VD/$1-$w.mp4" && rm -rf "$S/frames-$w"
+    done
+    echo "video: $VD/$1-host.mp4, $VD/$1-guest.mp4" | tee -a "$S/watchdog.txt"
+fi
 for r in runH runG; do echo "$r cars per step: $(grep -a 'cars step' "$S/$r/log.txt" 2>/dev/null | awk -F'|' '{print NF-1}' | sort | uniq -c | tr '\n' ' ')"; done | tee -a "$S/watchdog.txt"
 echo "end $1 rc=$rc $(date +%H:%M)"
 exit $rc
