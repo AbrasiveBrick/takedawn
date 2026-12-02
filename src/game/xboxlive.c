@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -31,6 +32,7 @@
 #include "recomp_types.h"
 #include "region.h"
 #include "xboxlive.h"
+#include "coopwt.h"
 #include "codeentry.h"
 #include "onlinedesc.h"
 #include "onlinebot.h"
@@ -78,13 +80,15 @@ static const char k_quick[]  = "QUICK PLAY";
 static const char k_create[] = "CREATE GAME";
 static const char k_join[]   = "JOIN WITH CODE";
 static const char k_browse[] = "BROWSE GAMES";
+static const char k_coop[]   = "WORLD TOUR CO-OP";
 
 #define XL_QUICK_LABEL  (XL_MAX * XL_ITEM_SIZE)
 #define XL_CREATE_LABEL (XL_QUICK_LABEL + (uint32_t)sizeof k_quick * 2u)
 #define XL_JOIN_LABEL   (XL_CREATE_LABEL + (uint32_t)sizeof k_create * 2u)
 #define XL_BROWSE_LABEL (XL_JOIN_LABEL + (uint32_t)sizeof k_join * 2u)
 #define XL_ROW_UNITS    32u
-#define XL_ROW_BASE     (XL_BROWSE_LABEL + (uint32_t)sizeof k_browse * 2u)
+#define XL_COOP_LABEL   (XL_BROWSE_LABEL + (uint32_t)sizeof k_browse * 2u)
+#define XL_ROW_BASE     (XL_COOP_LABEL + (uint32_t)sizeof k_coop * 2u)
 #define XL_ROW_LABEL(r) (XL_ROW_BASE + (uint32_t)(r) * XL_ROW_UNITS * 2u)
 #define XL_BLOCK_SIZE   (XL_ROW_LABEL(CE_ROWS))
 
@@ -192,6 +196,7 @@ static uint32_t xl_block(void)
         xl_put(s_block + XL_CREATE_LABEL, k_create, sizeof k_create);
         xl_put(s_block + XL_JOIN_LABEL, k_join, sizeof k_join);
         xl_put(s_block + XL_BROWSE_LABEL, k_browse, sizeof k_browse);
+        xl_put(s_block + XL_COOP_LABEL, k_coop, sizeof k_coop);
     }
     return s_block;
 }
@@ -329,7 +334,7 @@ static void xl_items(void)
         s_listed = 0;
         return;
     }
-    const uint32_t labels[] = { XL_QUICK_LABEL, XL_CREATE_LABEL, XL_JOIN_LABEL, XL_BROWSE_LABEL };
+    const uint32_t labels[] = { XL_QUICK_LABEL, XL_CREATE_LABEL, XL_JOIN_LABEL, XL_BROWSE_LABEL, XL_COOP_LABEL };
     for (i = 0; i < XL_LINE_COUNT; i++) {
         XL_M32(b + i * XL_ITEM_SIZE) = b + labels[i];
         XL_M32(b + i * XL_ITEM_SIZE + 4) = 0;
@@ -342,7 +347,7 @@ static void xl_items(void)
     XL_M16(pair) = (uint16_t)bo3_xboxlive_clamp((int)XL_M16(pair), XL_LINE_COUNT);
     s_listed = 1;
     g_ecx = b;
-    fprintf(stderr, "[MENU] online: four lines listed\n");
+    fprintf(stderr, "[MENU] online: four lines listed, and WORLD TOUR CO-OP\n");   /* the scenes wait for "four lines listed" */
 }
 
 /* Right after the list widget is built (0xA62C5): the page gets the title's
@@ -419,6 +424,21 @@ static void xl_select(void)
         g_eax = (uint32_t)bo3_xboxlive_case((int)cur, 1);
         return;
     }
+    if (cur == XL_COOP) {
+        char code[CE_LEN + 1];
+        /* World Tour co-op (coopwt.h): CREATE GAME's path with a new code, a
+         * private game (no TKPUBLIC: s_gcre_public stays 0) for two */
+        bo3_ce_make_code(xl_rand(), code);
+        if (getenv("TAKEDAWN_COOP_CODE") && strlen(getenv("TAKEDAWN_COOP_CODE")) == CE_LEN)
+            snprintf(code, sizeof code, "%s", getenv("TAKEDAWN_COOP_CODE"));   /* a test's fixed code */
+        fprintf(stderr, "[MENU] online: WORLD TOUR CO-OP chosen (code %s, a private game)\n", code);
+        xl_code(code);
+        bo3_coopwt_host_create();
+        bo3_quickplay_create_game();
+        g_eax = 6;
+        return;
+    }
+    bo3_coopwt_end("another line on the online page");
     if (cur == XL_QUICK) {
         /* the title's own Quick Match (case 0) searches, joins by itself and
          * ends on its car select; quickplay.c adds the no-game end */
@@ -446,8 +466,12 @@ static void xl_select(void)
         return;
     }
     if (cur == XL_JOIN) {
+        const char *tc = getenv("TAKEDAWN_JOIN_CODE");  /* a test's code, typed already: A joins */
         fprintf(stderr, "[MENU] online: JOIN WITH CODE chosen\n");
-        xl_entry_open(NULL, NULL, CE_ROW_GRID);
+        if (tc && strlen(tc) == CE_LEN)
+            xl_entry_open(tc, NULL, CE_ROW_CODE);
+        else
+            xl_entry_open(NULL, NULL, CE_ROW_GRID);
         rebuild(1);
         g_eax = 6;
         return;

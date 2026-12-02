@@ -1,6 +1,7 @@
 /*
  * quickplay.c - QUICK PLAY through the title's own screens (quickplay.h).
  */
+#include "coopwt.h"
 #include "quickplay.h"
 #include "racewait.h"
 
@@ -303,6 +304,7 @@ static int s_direct;                    /* CREATE GAME is in the create state, f
 static unsigned long long s_direct_at;
 static int s_room_step;                 /* the room is being entered behind the mode page */
 static unsigned long long s_room_asked; /* the room list was asked for (bo3_quickplay_room_ask) */
+static int s_coop_hold;                 /* World Tour co-op's request is ready: it waits for the room */
 static int s_stay_hold;                 /* the game made again waits for the room: its request is ready */
 static unsigned long long s_room_until;
 /* step 4 (stay.c): a game made again after a race, or looked for */
@@ -1668,6 +1670,11 @@ void bo3_quickplay_flip(uint32_t flip)
     now = qp_ms();
     if (s_room_step != CR_ROOM_NONE)
         cr_room_tick();
+    if (s_coop_hold && s_room_step == CR_ROOM_NONE) {
+        s_coop_hold = 0;
+        QP_LOG("the room answered: World Tour co-op's game goes out");
+        bo3_quickplay_exit_event(1u);
+    }
     if (s_stay_hold && s_room_step == CR_ROOM_NONE) {
         uint32_t st = MEM32(QP_STATE_PTR);
         s_stay_hold = 0;
@@ -1786,7 +1793,24 @@ void bo3_quickplay_name_page(void (*title_fn)(void))
  * page. Its Continue stores the mode, the track key and the language. */
 void bo3_quickplay_mode_page(void (*title_fn)(void))
 {
-    uint32_t blk = g_eax, lo = 0, hi = 0;
+    uint32_t blk = g_eax, lo = 0, hi = 0, mode = 0;
+    if (s_direct && g_xbox_mem_offset && blk == QP_BLOCK && bo3_coopwt_request(&mode, &lo, &hi)) {
+        /* World Tour co-op (coopwt.h): the event's mode and track, two players */
+        MEM32(blk + 0x08u) = 2u;
+        MEM32(blk + 0x14u) = mode;
+        MEM32(blk + 0x0Cu) = lo;
+        MEM32(blk + 0x20u) = hi;
+        MEM32(blk + 0x18u) = bo3_quickplay_flags18(MEM32(blk + 0x18u), MEM8(QP_LANGUAGE));
+        QP_LOG("mode page skipped: World Tour co-op, mode %u track %08X:%08X, 2 players", mode, lo, hi);
+        g_eax = (g_eax & ~0xFFu) | 1u;
+        g_esp += 12u;                       /* ret 8 */
+        if (s_room_step != CR_ROOM_NONE) {
+            s_coop_hold = 1;                /* the flip goes on when the room has answered */
+            return;
+        }
+        bo3_quickplay_exit_event(1u);
+        return;
+    }
     if (!s_creating || !g_xbox_mem_offset || blk != QP_BLOCK) {
         title_fn();
         return;
@@ -1883,6 +1907,14 @@ void bo3_quickplay_lobby_frame(uint32_t scr)
     int k, act, secs = 0;
     s_cd_seconds = 0;
     bo3_quickplay_host_start_sync(scr);    /* every game, BO-384 */
+    if (bo3_coopwt_on() && !s_host_game && g_xbox_mem_offset && xnet_hle_lobby_view_get(&lv) && lv.np > 0 &&
+        !strcmp(lv.name[0], xnet_hle_gamertag())) {
+        /* World Tour co-op's host (a CREATE GAME game): the HELLOs and the
+         * event's pick; the player starts the race (held until the guest has
+         * the event, bo3_vote_holds_start) */
+        bo3_coopwt_host_frame(scr, lv.np <= 8 ? lv.np : 0, MEM8(scr + 0x13ACu) == 0x01u);
+        return;
+    }
     if (!s_host_game || !g_xbox_mem_offset || !xnet_hle_lobby_view_get(&lv))
         return;
     memset(&in, 0, sizeof in);
