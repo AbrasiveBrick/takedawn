@@ -25,7 +25,7 @@ hb() { echo "burst $1 $2 $3" >> "$H/cmds.txt"; }
 # the host's picker box: frames of the host while it is up
 t=$(date +%s)
 until grep -aq 'VOTE\] popup open' "$H/log.txt"; do alive; [ $(( $(date +%s) - t )) -gt 300 ] && break; sleep 1; done
-hb picker 15 6
+hb picker 10 8
 # the co-op host starts by itself once the event is picked (the vote, then
 # the start, as a QUICK PLAY host); no START from here (one in the race pauses it)
 wait_game 'cars step' 600

@@ -481,11 +481,14 @@ static int vt_lang(void)
 }
 
 /* the box's heading: the question and the seconds */
+static int s_solo;                  /* World Tour co-op: the host alone picks, the others get no box */
+
 static void text_head(int secs)
 {
     char n[16];
     uint32_t p = s_mem + MEM_HEAD;
-    int at = put_asc(p, 0, 60, bo3_statustext(vt_lang(), BO3_TXT_VOTE));
+    /* World Tour co-op: the host alone chooses the event (online messages are English) */
+    int at = put_asc(p, 0, 60, s_solo ? "CHOOSE THE NEXT EVENT" : bo3_statustext(vt_lang(), BO3_TXT_VOTE));
     snprintf(n, sizeof n, "   %d", secs);
     put_asc(p, at, 60, n);
 }
@@ -503,6 +506,8 @@ static void text_row(int row)
         at = put_u16(p, at, cap, vt_string(VT_STR_RANDOM));
     else
         at = put_u16(p, at, cap, track_name(s_c.track[row]));
+    if (s_solo)
+        return;                     /* co-op: no votes to count */
     snprintf(n, sizeof n, "  %d", s_c.tally[row]);
     put_asc(p, at, cap, n);
 }
@@ -826,7 +831,6 @@ static int valid_tracks(uint8_t *out)
     return o;
 }
 
-static int s_solo;                  /* World Tour co-op: the host alone picks, the others get no box */
 
 static void host_send(unsigned long long now)
 {
