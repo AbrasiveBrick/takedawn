@@ -153,6 +153,76 @@ static void ap_stephash(uint32_t car, uint32_t phase)
     }
 }
 
+
+/* Road Rage research (co-op): TAKEDAWN_RR_PROBE=1, player 1's car words
+ * +0x1000..+0x1800 that changed since the last look, every 60 steps of a race
+ * ("[RRPROBE] step S: +off old>new ..."), and the whole block once at the GO. */
+static void ap_rr_probe(uint32_t car, uint32_t phase)
+{
+    static int on = -1, first;
+    static uint32_t prev[0x200], last;
+    uint32_t step = AP_M32(AP_STEPS), k;
+    char line[1600];
+    int o = 0;
+    if (on < 0) {
+        const char *e = getenv("TAKEDAWN_RR_PROBE");
+        on = e && *e && *e != '0' ? (*e == '2' ? 2 : 1) : 0;
+    }
+    if (!on || phase < 1 || phase > 3 || step - last < 60u)
+        return;
+    if (on == 2 && phase == 2) {
+        /* TAKEDAWN_RR_PROBE=2: the takedown count set to 0, 1, 2 ... one more
+         * every 120 steps, and what the event made of the last one */
+        static int n = -1;
+        if ((step / 120u) == (last / 120u))
+            return;
+        last = step;
+        if (n >= 0)
+            fprintf(stderr, "[RRPROBE] takedowns %d: +1138 %d +113c %d | +1140 %d +1144 %d +1148 %d | +1714 %d +1740 %d +1744 %d +1748 %d\n",
+                    n, (int)AP_M32(car + 0x1138u), (int)AP_M32(car + 0x113Cu), (int)AP_M32(car + 0x1140u),
+                    (int)AP_M32(car + 0x1144u), (int)AP_M32(car + 0x1148u), (int)AP_M32(car + 0x1714u),
+                    (int)AP_M32(car + 0x1740u), (int)AP_M32(car + 0x1744u), (int)AP_M32(car + 0x1748u));
+        if (n < 40)
+            n++;
+        AP_M32(car + 0x1138u) = (uint32_t)n;
+        AP_M32(car + 0x113Cu) = (uint32_t)n;
+        return;
+    }
+    last = step;
+    line[0] = 0;
+    for (k = 0; k < 0x200u; k++) {
+        uint32_t v = AP_M32(car + 0x1000u + 4u * k);
+        if (first && v != prev[k] && o < (int)sizeof line - 40)
+            o += snprintf(line + o, sizeof line - (size_t)o, " +%x %x>%x", 0x1000u + 4u * k, prev[k], v);
+        prev[k] = v;
+    }
+    if (!first) {
+        uint32_t st = AP_M32(BO3_VA(0x4D5370u, 0x4D5690u, 0x4D5730u)), mo = st ? AP_M32(st + 0x1B8u) : 0;
+        first = 1;
+        /* the stage and its mode object: their vtables and the mode's first 0x300 bytes */
+        fprintf(stderr, "[RRPROBE] stage %08x vt %08x mode %08x vt %08x\n", st, st ? AP_M32(st) : 0, mo,
+                mo >= 0x10000u && mo < 0x04000000u ? AP_M32(mo) : 0);
+        if (mo >= 0x10000u && mo < 0x04000000u)
+            for (k = 0; k < 0xC0u; k += 16) {
+                uint32_t j;
+                o = snprintf(line, sizeof line, "[RRPROBE] mode +%x:", 4u * k);
+                for (j = 0; j < 16; j++)
+                    o += snprintf(line + o, sizeof line - (size_t)o, " %x", AP_M32(mo + 4u * (k + j)));
+                fprintf(stderr, "%s\n", line);
+            }
+        for (k = 0; k < 0x200u; k += 16) {
+            uint32_t j;
+            o = snprintf(line, sizeof line, "[RRPROBE] at +%x:", 0x1000u + 4u * k);
+            for (j = 0; j < 16; j++)
+                o += snprintf(line + o, sizeof line - (size_t)o, " %x", prev[k + j]);
+            fprintf(stderr, "%s\n", line);
+        }
+        return;
+    }
+    if (o)
+        fprintf(stderr, "[RRPROBE] step %u phase %u:%s\n", step, phase, line);
+}
+
 static void ap_update(void)
 {
     uint32_t car = g_esi, phase, k;
@@ -161,6 +231,7 @@ static void ap_update(void)
         return;
     phase = AP_M32(car + AP_CAR_PHASE);
     ap_stephash(car, phase);
+    ap_rr_probe(car, phase);
     if (phase == 3 && s_phase == 2 && s_driving)
         fprintf(stderr, "[AUTOPILOT] result place %d/%u time %.3f s best lap %.3f s laps %u step %u (flip %u)\n",
                 AP_M16(car + AP_CAR_PLACE), AP_M32(AP_RACERS), AP_MF(car + AP_CAR_TIME),
