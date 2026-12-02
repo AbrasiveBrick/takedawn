@@ -9,7 +9,7 @@ a codename, a song title from the game's soundtrack.
 ### Added
 
 - World Tour co-op (PAL only): WORLD TOUR CO-OP on the online page makes a
-  private game for two. The track vote offers Race events open on both
+  private game for two. The host chooses among the Race events open on both
   careers, the race has four AI rivals on each copy, and both players get the
   better medal in their own career. See docs/online.md.
 

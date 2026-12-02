@@ -21,8 +21,9 @@ burst() {
             gpid=$(cat "$D/pid")
             while kill -0 "$gpid" 2>/dev/null; do
                 cur=$(tail -c 4096 "$D/events.txt" 2>/dev/null | grep -ao '\[GPU\] flip [0-9]*' | tail -n 1 | awk '{print $3}')
+                # video.txt: a recorder's frames (tools/headless/coop/record.py), not collected
                 awk -v cur="${cur:-0}" '{ for (k = 0; k < $4; k++) { t = $2 + k * $3; if (t > cur + 1) print t "-" t } }' \
-                    "$D/bursts.txt" | sort -t- -k1,1n | head -n 60 > "$D/dumpat.new"
+                    "$D/bursts.txt" $( [ -f "$D/video.txt" ] && echo "$D/video.txt" ) | sort -t- -k1,1n -u | head -n 60 > "$D/dumpat.new"
                 [ -s "$D/dumpat.new" ] && mv -f "$D/dumpat.new" "$D/dumpat.txt"
                 sleep 0.5
             done

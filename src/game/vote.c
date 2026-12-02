@@ -481,11 +481,14 @@ static int vt_lang(void)
 }
 
 /* the box's heading: the question and the seconds */
+static int s_solo;                  /* World Tour co-op: the host alone picks, the others get no box */
+
 static void text_head(int secs)
 {
     char n[16];
     uint32_t p = s_mem + MEM_HEAD;
-    int at = put_asc(p, 0, 60, bo3_statustext(vt_lang(), BO3_TXT_VOTE));
+    /* World Tour co-op: the host alone chooses the event (online messages are English) */
+    int at = put_asc(p, 0, 60, s_solo ? "CHOOSE THE NEXT EVENT" : bo3_statustext(vt_lang(), BO3_TXT_VOTE));
     snprintf(n, sizeof n, "   %d", secs);
     put_asc(p, at, 60, n);
 }
@@ -503,6 +506,8 @@ static void text_row(int row)
         at = put_u16(p, at, cap, vt_string(VT_STR_RANDOM));
     else
         at = put_u16(p, at, cap, track_name(s_c.track[row]));
+    if (s_solo)
+        return;                     /* co-op: no votes to count */
     snprintf(n, sizeof n, "  %d", s_c.tally[row]);
     put_asc(p, at, cap, n);
 }
@@ -826,11 +831,12 @@ static int valid_tracks(uint8_t *out)
     return o;
 }
 
+
 static void host_send(unsigned long long now)
 {
     uint8_t d[VOTE_DATA];
     int i;
-    for (i = 1; i < s_h.np; i++) {
+    for (i = 1; i < s_h.np && !s_solo; i++) {
         bo3_vote_host_pack(&s_h, s_h.p[i].id, now, d);
         xnet_hle_vote_send(s_h.p[i].id, d);
     }
@@ -906,8 +912,11 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
     uint32_t ids[VOTE_PLAYERS * 2];
     int n, ev, cw;
     /* World Tour co-op (coopwt.c): the HELLOs first; then the vote is the
-     * event picker, its rows the tracks of events open on both careers */
+     * host's event picker, its rows the tracks of events open on both
+     * careers. Only the host chooses: no other player is in the vote, so the
+     * guest gets no box (its copy learns the event from PICK) */
     cw = bo3_coopwt_host_frame(scr, players, idle);
+    s_solo = cw > 0;
     if (cw == 0) {
         s_scr = scr;
         return 0;
@@ -940,6 +949,11 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
             }
             s_round = (uint8_t)(s_round + 1u) ? (uint8_t)(s_round + 1u) : 1u;
             bo3_vote_host_begin(&s_h, s_round, s_valid, s_nvalid, now, &s_rng);
+            if (cw > 0) {
+                /* co-op: the events in the picker's order (without gold first), not shuffled */
+                for (n = 0; n < s_nvalid && n < VOTE_TRACKS; n++)
+                    s_h.track[n] = s_valid[n];
+            }
             s_host = 1;
             s_host_send = 0;
             vt_test_rows();
@@ -957,6 +971,11 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
     if (s_h.phase == VP_VOTE || s_h.phase == VP_WIN)
         bo3_vote_host_players(&s_h, ids, n);
     ev = bo3_vote_host_tick(&s_h, now, s_valid, s_nvalid, &s_rng);
+    if (ev == VH_WON && cw > 0 && s_h.p[0].choice < 0) {
+        /* co-op: the host chose nothing before the clock ran out: the first row */
+        s_h.win_row = 0;
+        s_h.win_track = s_h.track[0];
+    }
     if (ev == VH_WON) {
         V_LOG("host: winner row %d, track %u, tally %d %d %d %d", s_h.win_row, s_h.win_track, s_h.tally[0], s_h.tally[1],
               s_h.tally[2], s_h.tally[3]);
