@@ -45,8 +45,9 @@ int  bo3_coopwt_host_frame(uint32_t scr, int players, int idle);
 /* the picker's rows: the vote's track numbers of the events on offer (open
  * on both careers, those without gold first, one per track); how many */
 int  bo3_coopwt_pool(uint8_t *tracks, int cap);
-/* the vote's winner: the event of that track is picked (PICK) */
-void bo3_coopwt_voted(int track);
+/* the vote's winner: the event of that track is picked (PICK), and the
+ * lobby's mode set to the event's (scr the lobby screen) */
+void bo3_coopwt_voted(uint32_t scr, int track);
 /* the host's start waits for the guest to have the event */
 int  bo3_coopwt_holds_start(void);
 /* every flip (online.c): resends, the race's start and finish, the medal */

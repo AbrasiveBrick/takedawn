@@ -995,7 +995,7 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
             s_apply_at = 0;
             host_apply(scr);
             if (cw > 0)
-                bo3_coopwt_voted(s_h.win_track);    /* PICK: the event of that track */
+                bo3_coopwt_voted(scr, s_h.win_track);    /* PICK: the event of that track */
         } else if (!s_apply_at && !s_applied) {
             if (!idle)
                 s_apply_seen = 1;   /* the title's update runs */
