@@ -1734,13 +1734,13 @@ void bo3_coop_racers(void (*gen)(void))
         MEM8(desc + 0x80u + 4u * k) = (uint8_t)((k + 1u) & 7u);
     }
     gen();
-    c = MEM32(world + 0x12B79Cu);
+    c = MEM32(world + 0x12B79Cu);   /* region: not an address (world offsets) */
     for (k = 0; k < (uint32_t)n && c < 6u; k++, c++) {
-        uint32_t car = world + 0x130790u + k * 0x2470u;
-        MEM32(world + 0x12B7A8u + 4u * c) = car;
+        uint32_t car = world + 0x130790u + k * 0x2470u;   /* region: not an address (world offsets) */
+        MEM32(world + 0x12B7A8u + 4u * c) = car;   /* region: not an address (world offsets) */
         MEM8(car + 0x19BCu) = (uint8_t)c;
     }
-    MEM32(world + 0x12B79Cu) = c;
-    MEM32(world + 0x12B7C4u) = k;
+    MEM32(world + 0x12B79Cu) = c;   /* region: not an address (world offsets) */
+    MEM32(world + 0x12B7C4u) = k;   /* region: not an address (world offsets) */
     xnet_hle_log("[COOP] racers: %u network, %u AI, %u in all", net, k, c);
 }
