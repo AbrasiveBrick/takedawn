@@ -10,7 +10,7 @@ flip (its folder needs it). Ends when <stopfile> exists, after a last pass."""
 import glob, os, re, sys, time
 from PIL import Image
 
-STEP, CHUNK = 2, 1500
+STEP, CHUNK = 1, 3000   # every flip: a headless copy presents about 15 a second of game time
 rd, out, stop = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(out, exist_ok=True)
 bursts = os.path.join(rd, 'bursts.txt')

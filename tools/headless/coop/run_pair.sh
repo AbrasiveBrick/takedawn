@@ -61,8 +61,8 @@ if [ "${VIDEO:-1}" = 1 ]; then
     VD=${VIDEO_DIR:-$HOME/Videos/takedawn-coop-tests}; mkdir -p "$VD"
     for w in host guest; do
         ls "$S/frames-$w"/*.jpg > /dev/null 2>&1 || continue
-        ffmpeg -loglevel error -y -framerate 30 -pattern_type glob -i "$S/frames-$w/*.jpg" \
-            -vf "scale=-2:480,format=yuv420p" -c:v libx264 -preset medium -crf 30 -movflags +faststart \
+        ffmpeg -loglevel error -y -framerate ${VIDEO_FPS_IN:-15} -pattern_type glob -i "$S/frames-$w/*.jpg" \
+            -vf "scale=-2:480,fps=30,format=yuv420p" -c:v libx264 -preset medium -crf 30 -movflags +faststart \
             "$VD/$1-$w.mp4" && rm -rf "$S/frames-$w"
     done
     echo "video: $VD/$1-host.mp4, $VD/$1-guest.mp4" | tee -a "$S/watchdog.txt"
