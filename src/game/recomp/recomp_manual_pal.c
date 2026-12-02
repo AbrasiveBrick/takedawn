@@ -14,11 +14,11 @@
 #include "../hirefresh.h"
 
 /* World Tour co-op: AI rivals in an online race (../online.c
- * bo3_coop_racers). PAL only so far (NTSC-U / PAL-ENSV: tools/region/xbemap.py). */
+ * bo3_coop_racers). World Tour co-op is PAL only (coopwt.h): no twin elsewhere. */
 extern void sub_001AAFB0_gen(void);
 extern void bo3_coop_racers(void (*gen)(void));
 
-void sub_001AAFB0(void) { bo3_coop_racers(sub_001AAFB0_gen); }   /* NTSC-U: not yet mapped */
+void sub_001AAFB0(void) { bo3_coop_racers(sub_001AAFB0_gen); }   /* region: PAL only */
 
 /* Custom music (BO-108, BO-230): NTSC-U sub_001D0554, sub_0030211F,
  * sub_001537C0, sub_00155420. */

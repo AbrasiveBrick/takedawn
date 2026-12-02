@@ -38,6 +38,7 @@ SAME_KEYS = ('kind', 'setting', 'when', 'value', 'expr', 'name', 'latch')
 NOT_ADDR = 'region: not an address'
 SAME_OK = 'region: same'
 ONLY_HERE = 'region: PAL-ENSV only'
+ONLY_PAL = 'region: PAL only'      # a PAL-only feature (World Tour co-op): no twin
 # target: (config folder, wrap file, value of BO3_VA / BO3_SUB, its name)
 TARGETS = (
     ('config/pal', 'src/game/recomp/recomp_manual_pal.c', 1, 'PAL'),
@@ -114,7 +115,7 @@ def check_wraps_one(problems, wraps, label):
     ntsc = {name: handler for name, handler, _ in defs('src/game/recomp/recomp_manual.c')}
     pal = {}
     for name, handler, rest in defs(wraps):
-        if ONLY_HERE in rest:
+        if ONLY_HERE in rest or ONLY_PAL in rest:
             continue                    # the disc's own, with no twin (its file says why)
         m = re.search(r'NTSC-U (sub_[0-9A-Fa-f]{8})', rest)
         if not m:

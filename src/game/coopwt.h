@@ -16,6 +16,16 @@
 #define BO3_COOPWT_H
 
 #include <stdint.h>
+#include "region.h"
+
+/* PAL (Fr/De/It) only for now: the AI rivals' hook (sub_001AAFB0) is mapped
+ * on that disc alone. Elsewhere the online page has no WORLD TOUR CO-OP line
+ * and nothing here runs. */
+#if defined(BO3_REGION_PAL) && BO3_REGION_PAL && !(defined(BO3_REGION_PAL_ENSV) && BO3_REGION_PAL_ENSV)
+#define BO3_COOPWT_AVAILABLE 1
+#else
+#define BO3_COOPWT_AVAILABLE 0
+#endif
 
 /* the online page's WORLD TOUR CO-OP line was chosen: arm the host */
 void bo3_coopwt_host_create(void);

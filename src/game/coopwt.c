@@ -251,8 +251,8 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
 {
     coop_msg m;
     int ev;
-    if (!bo3_coop_parse(d, len, &m))
-        return;
+    if (!BO3_COOPWT_AVAILABLE || !bo3_coop_parse(d, len, &m))
+        return;                         /* not on this disc: the host sees no HELLO, a plain race */
     if (s_on && s_host && s_peer.phase == CS_IDLE)
         return;                         /* the host has not begun: its HELLO first */
     if (!s_on) {
