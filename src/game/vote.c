@@ -949,6 +949,11 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
             }
             s_round = (uint8_t)(s_round + 1u) ? (uint8_t)(s_round + 1u) : 1u;
             bo3_vote_host_begin(&s_h, s_round, s_valid, s_nvalid, now, &s_rng);
+            if (cw > 0) {
+                /* co-op: the events in the picker's order (without gold first), not shuffled */
+                for (n = 0; n < s_nvalid && n < VOTE_TRACKS; n++)
+                    s_h.track[n] = s_valid[n];
+            }
             s_host = 1;
             s_host_send = 0;
             vt_test_rows();
@@ -966,6 +971,11 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
     if (s_h.phase == VP_VOTE || s_h.phase == VP_WIN)
         bo3_vote_host_players(&s_h, ids, n);
     ev = bo3_vote_host_tick(&s_h, now, s_valid, s_nvalid, &s_rng);
+    if (ev == VH_WON && cw > 0 && s_h.p[0].choice < 0) {
+        /* co-op: the host chose nothing before the clock ran out: the first row */
+        s_h.win_row = 0;
+        s_h.win_track = s_h.track[0];
+    }
     if (ev == VH_WON) {
         V_LOG("host: winner row %d, track %u, tally %d %d %d %d", s_h.win_row, s_h.win_track, s_h.tally[0], s_h.tally[1],
               s_h.tally[2], s_h.tally[3]);
