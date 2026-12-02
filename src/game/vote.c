@@ -906,7 +906,9 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
     uint32_t ids[VOTE_PLAYERS * 2];
     int n, ev, cw;
     /* World Tour co-op (coopwt.c): the HELLOs first; then the vote is the
-     * event picker, its rows the tracks of events open on both careers */
+     * host's event picker, its rows the tracks of events open on both
+     * careers. Only the host chooses: no other player is in the vote, so the
+     * guest gets no box (its copy learns the event from PICK) */
     cw = bo3_coopwt_host_frame(scr, players, idle);
     if (cw == 0) {
         s_scr = scr;
@@ -955,7 +957,7 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
     }
     n = xnet_hle_vote_members(ids, (int)(sizeof ids / sizeof ids[0]));
     if (s_h.phase == VP_VOTE || s_h.phase == VP_WIN)
-        bo3_vote_host_players(&s_h, ids, n);
+        bo3_vote_host_players(&s_h, ids, cw > 0 ? 0 : n);   /* co-op: the host alone picks */
     ev = bo3_vote_host_tick(&s_h, now, s_valid, s_nvalid, &s_rng);
     if (ev == VH_WON) {
         V_LOG("host: winner row %d, track %u, tally %d %d %d %d", s_h.win_row, s_h.win_track, s_h.tally[0], s_h.tally[1],

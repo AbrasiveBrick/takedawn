@@ -179,6 +179,12 @@ static void cw_write(int ev, int medal)
     int had = cw_stored(ev), now;
     if (had == -2)
         return;
+    {
+        int i, open = 0;
+        for (i = 0; i < CW_RACE_EVENTS; i++)
+            open += CW_M8(CW_OPEN + (uint32_t)i) != 0;
+        CW_LOG("event %d: %d events open before the medal", ev, open);
+    }
     if (bo3_coop_apply(had, medal) == had) {
         CW_LOG("event %d: the team medal %d is not better than %d", ev, medal, had);
         return;
@@ -191,7 +197,12 @@ static void cw_write(int ev, int medal)
     BO3_SUB(sub_0001BE60, sub_0001BF80, sub_0001BF70)();
     g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = bx; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
     now = cw_stored(ev);
-    CW_LOG("event %d: medal %d -> %d (team %d)", ev, had, now, medal);
+    {
+        int i, open = 0;
+        for (i = 0; i < CW_RACE_EVENTS; i++)
+            open += CW_M8(CW_OPEN + (uint32_t)i) != 0;
+        CW_LOG("event %d: medal %d -> %d (team %d), %d events open now", ev, had, now, medal, open);
+    }
 }
 
 /* ---- the game ---- */

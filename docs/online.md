@@ -140,9 +140,11 @@ own career moves on: the event counts on both saves.
   player picks JOIN WITH CODE and types it. Co-op games are never listed for
   QUICK PLAY or BROWSE GAMES.
 - In the lobby the two copies tell each other which events are open on each
-  career. The track vote then offers up to three **Race** events open on both,
-  events without a gold medal first. Both players vote, and the host's copy
-  breaks a tie. The host starts the race when the event is set on both copies.
+  career. The **host chooses the event**: a box offers up to three **Race**
+  events open on both careers, events without a gold medal first (on a
+  timer, as the track vote's box: when it runs out, one of them is taken).
+  The partner has no box and follows. The race starts by itself once the
+  event is set on both copies.
 - The race has the two players and **four AI rivals**. Each copy runs its own
   rivals: the other player is the same on both screens, but the rivals are
   not, so places can differ.
@@ -154,7 +156,7 @@ own career moves on: the event counts on both saves.
   (they left, or they finish more than 10 seconds later), your own stands
   first and theirs still raises it if it arrives before your save.
 - After the race both players are back in the same lobby (stay together) and
-  the vote offers the next events.
+  the host chooses the next event.
 - Road Rage and the other event types are not on offer yet.
 - Both players need a Takedawn with co-op. With an older one the game is a
   plain race and no medal is written.

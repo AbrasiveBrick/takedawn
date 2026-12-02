@@ -19,6 +19,7 @@ grep -a 'WORLD TOUR CO-OP chosen' "$D/log.txt" | tail -n 1 | sed 's/.*code \([A-
 note "code $(cat $D/code)"
 press a:400 0                               # this car
 wait_game '\[NET\] lobby line' 60
+burst lobby 30 3; wait_flip "$BURST_F0"; wait_flips 100; collect_bursts
 wait_flips 120
 : > "$D/hostready"
 : > "$D/cmds.txt"; n=0
