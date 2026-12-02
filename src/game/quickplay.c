@@ -1904,25 +1904,16 @@ void bo3_quickplay_lobby_frame(uint32_t scr)
 {
     xnet_hle_lobby_view lv;
     qp_cd_in in;
-    int k, act, secs = 0;
+    int k, act, secs = 0, coop;
     s_cd_seconds = 0;
     bo3_quickplay_host_start_sync(scr);    /* every game, BO-384 */
-    if (bo3_coopwt_on() && !s_host_game && g_xbox_mem_offset && xnet_hle_lobby_view_get(&lv) && lv.np > 0 &&
-        !strcmp(lv.name[0], xnet_hle_gamertag())) {
-        /* World Tour co-op's host (a CREATE GAME game): the HELLOs, then the
-         * vote as the event picker (coopwt.c); the player starts the race
-         * (held until the guest has the event, bo3_vote_holds_start) */
-        int np = lv.np <= 8 ? lv.np : 0, ready = np > 1;
-        for (k = 1; k < np; k++)
-            if (lv.ready[k] != 1 && lv.ready[k] != 3)
-                ready = 0;
-        bo3_vote_host_frame(scr, np, MEM8(scr + 0x13ACu) == 0x01u, ready);
-        return;
-    }
-    if (!s_host_game || !g_xbox_mem_offset || !xnet_hle_lobby_view_get(&lv))
+    /* World Tour co-op's host (a CREATE GAME game) runs as a QUICK PLAY
+     * host does: the vote (the event picker, coopwt.c) and the start after it */
+    coop = bo3_coopwt_tag();           /* the co-op host (s_on, s_host) */
+    if ((!s_host_game && !coop) || !g_xbox_mem_offset || !xnet_hle_lobby_view_get(&lv))
         return;
     memset(&in, 0, sizeof in);
-    in.host_game = s_host_game && lv.np > 0 && !strcmp(lv.name[0], xnet_hle_gamertag());
+    in.host_game = (s_host_game || coop) && lv.np > 0 && !strcmp(lv.name[0], xnet_hle_gamertag());
     in.players = lv.np > 0 && lv.np <= 8 ? lv.np : 0;
     in.idle = MEM8(scr + 0x13ACu) == 0x01u;
     in.guests_ready = in.players > 1;
@@ -1939,7 +1930,8 @@ void bo3_quickplay_lobby_frame(uint32_t scr)
     if (in.host_game) {
         int v = bo3_vote_host_frame(scr, in.players, in.idle, in.guests_ready);
         if (v >= 0) {
-            act = v && in.idle && in.guests_ready && in.now >= s_cd.hold_until ? QP_CD_START : QP_CD_NONE;
+            act = v && in.idle && in.guests_ready && in.now >= s_cd.hold_until && !bo3_coopwt_holds_start() ? QP_CD_START
+                                                                                                         : QP_CD_NONE;
             if (act == QP_CD_START)
                 s_cd.hold_until = in.now + QP_START_COOLDOWN_MS;
             goto start;

@@ -4,6 +4,15 @@ What changed in each release of Takedawn, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Major releases carry
 a codename, a song title from the game's soundtrack.
 
+## Unreleased
+
+### Added
+
+- World Tour co-op (PAL only): WORLD TOUR CO-OP on the online page makes a
+  private game for two. The track vote offers Race events open on both
+  careers, the race has four AI rivals on each copy, and both players get the
+  better medal in their own career. See docs/online.md.
+
 ## 0.3.1 "Sing Along Forever"
 
 Saves and settings from 0.3.0 carry over.
