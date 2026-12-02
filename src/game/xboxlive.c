@@ -335,19 +335,20 @@ static void xl_items(void)
         return;
     }
     const uint32_t labels[] = { XL_QUICK_LABEL, XL_CREATE_LABEL, XL_JOIN_LABEL, XL_BROWSE_LABEL, XL_COOP_LABEL };
-    for (i = 0; i < XL_LINE_COUNT; i++) {
+    const int lines = BO3_COOPWT_AVAILABLE ? XL_LINE_COUNT : XL_COOP;   /* WORLD TOUR CO-OP: PAL only (coopwt.h) */
+    for (i = 0; i < lines; i++) {
         XL_M32(b + i * XL_ITEM_SIZE) = b + labels[i];
         XL_M32(b + i * XL_ITEM_SIZE + 4) = 0;
     }
-    XL_M16(pair + 2) = XL_LINE_COUNT;
+    XL_M16(pair + 2) = (uint16_t)lines;
     if (s_page_cursor >= 0) {
         XL_M16(pair) = (uint16_t)s_page_cursor;
         s_page_cursor = -1;
     }
-    XL_M16(pair) = (uint16_t)bo3_xboxlive_clamp((int)XL_M16(pair), XL_LINE_COUNT);
+    XL_M16(pair) = (uint16_t)bo3_xboxlive_clamp((int)XL_M16(pair), lines);
     s_listed = 1;
     g_ecx = b;
-    fprintf(stderr, "[MENU] online: four lines listed, and WORLD TOUR CO-OP\n");   /* the scenes wait for "four lines listed" */
+    fprintf(stderr, "[MENU] online: four lines listed%s\n", BO3_COOPWT_AVAILABLE ? ", and WORLD TOUR CO-OP" : "");   /* the scenes wait for "four lines listed" */
 }
 
 /* Right after the list widget is built (0xA62C5): the page gets the title's
@@ -424,7 +425,7 @@ static void xl_select(void)
         g_eax = (uint32_t)bo3_xboxlive_case((int)cur, 1);
         return;
     }
-    if (cur == XL_COOP) {
+    if (BO3_COOPWT_AVAILABLE && cur == XL_COOP) {
         char code[CE_LEN + 1];
         /* World Tour co-op (coopwt.h): CREATE GAME's path with a new code, a
          * private game (no TKPUBLIC: s_gcre_public stays 0) for two */

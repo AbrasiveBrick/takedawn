@@ -128,6 +128,37 @@ If the host leaves, the game ends. It doesn't pass to another player yet. The
 online messages (the lobby's top line, the waiting lines) are in English in
 every language.
 
+## World Tour co-op
+
+Two players can play World Tour (the career) together online. Each player's
+own career moves on: the event counts on both saves.
+
+- **PAL only for now** (the French, German and Italian disc). Other versions
+  don't show the line.
+- One player picks **WORLD TOUR CO-OP** on the TAKEDAWN ONLINE page. That makes a
+  private game for two with a code (the lobby's top line shows it). The other
+  player picks JOIN WITH CODE and types it. Co-op games are never listed for
+  QUICK PLAY or BROWSE GAMES.
+- In the lobby the two copies tell each other which events are open on each
+  career. The track vote then offers up to three **Race** events open on both,
+  events without a gold medal first. Both players vote, and the host's copy
+  breaks a tie. The host starts the race when the event is set on both copies.
+- The race has the two players and **four AI rivals**. Each copy runs its own
+  rivals: the other player is the same on both screens, but the rivals are
+  not, so places can differ.
+- At the finish each copy turns its place into a medal (1st gold, 2nd
+  silver, 3rd bronze) and sends it to the other one. **Both players get the
+  better medal.** A stored medal only ever goes up. It goes into the career
+  before the online autosave after the results, so it is saved with it, and
+  whatever the medal opens opens. If the other player's medal never comes
+  (they left, or they finish more than 10 seconds later), your own stands
+  first and theirs still raises it if it arrives before your save.
+- After the race both players are back in the same lobby (stay together) and
+  the vote offers the next events.
+- Road Rage and the other event types are not on offer yet.
+- Both players need a Takedawn with co-op. With an older one the game is a
+  plain race and no medal is written.
+
 ## What goes over the network
 
 - To the lobby server (TCP 21810; the community server unless you set

@@ -842,6 +842,16 @@ static void host_send(unsigned long long now)
 /* the winner into the request block, and the flag the options page's return
  * sets (sub_0006DD70): the lobby's next frame sends the update through the
  * title's own code, states 0xC and 0xD */
+/* the vote's track number of a track key, -1 none (coopwt.c's pool) */
+int bo3_vote_track_of(uint32_t lo, uint32_t hi)
+{
+    int t;
+    for (t = 0; t < VT_TRACKS; t++)
+        if (VT_M32(VT_TRACKKEY + 8u * (uint32_t)t) == lo && VT_M32(VT_TRACKKEY + 8u * (uint32_t)t + 4u) == hi)
+            return t;
+    return -1;
+}
+
 /* a track key into the lobby's request and the race globals, and the flag
  * the title's update sends it by (World Tour co-op's pick, coopwt.c) */
 int bo3_vote_apply_key(uint32_t scr, uint32_t lo, uint32_t hi)
@@ -894,10 +904,13 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
 {
     unsigned long long now = vt_ms();
     uint32_t ids[VOTE_PLAYERS * 2];
-    int n, ev;
-    if ((n = bo3_coopwt_host_frame(scr, players, idle)) >= 0) {
+    int n, ev, cw;
+    /* World Tour co-op (coopwt.c): the HELLOs first; then the vote is the
+     * event picker, its rows the tracks of events open on both careers */
+    cw = bo3_coopwt_host_frame(scr, players, idle);
+    if (cw == 0) {
         s_scr = scr;
-        return n;                   /* World Tour co-op: the host picks the event, no vote */
+        return 0;
     }
     if (s_novote)
         return -1;
@@ -917,7 +930,7 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
         if (players >= 2 && idle && guests_ready && VT_M8(scr + SC_LINKED) && !s_applied) {
             uint32_t mode = VT_M32(scr + SC_BLOCK + BLOCK_MODE);
             /* the modes the title gives a race track; the crash modes have junctions */
-            s_nvalid = mode <= 1u ? valid_tracks(s_valid) : 0;
+            s_nvalid = cw > 0 ? bo3_coopwt_pool(s_valid, VT_TRACKS) : mode <= 1u ? valid_tracks(s_valid) : 0;
             if (!s_rng)
                 s_rng = (uint32_t)time(NULL) ^ (uint32_t)now ^ ((uint32_t)xnet_hle_port_offset() << 16);
             if (!s_nvalid) {
@@ -962,6 +975,8 @@ int bo3_vote_host_frame(uint32_t scr, int players, int idle, int guests_ready)
         if (s_apply_at && now >= s_apply_at && idle) {
             s_apply_at = 0;
             host_apply(scr);
+            if (cw > 0)
+                bo3_coopwt_voted(s_h.win_track);    /* PICK: the event of that track */
         } else if (!s_apply_at && !s_applied) {
             if (!idle)
                 s_apply_seen = 1;   /* the title's update runs */

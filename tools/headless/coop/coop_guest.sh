@@ -21,15 +21,9 @@ press a:400 0                               # this car
 wait_game '\[NET\] lobby line' 60
 wait_flips 150
 : > "$D/guestready"
-# the host's START: again every 20 s until the race is on (co-op holds it
-# until the guest has the event)
-t=$(date +%s)
-# (a START that lands in the race pauses it: none once the host's race module is up)
-until grep -aq 'cars step' "$D/log.txt"; do
-  alive; [ $(( $(date +%s) - t )) -gt 400 ] && die "no race after 400 s"
-  grep -aqE 'mod=race|cars step' "$H/log.txt" || { echo start:400 >> "$H/cmds.txt"; note "host START"; }
-  sleep 20
-done
+# the co-op host starts by itself once the event is picked (the vote, then
+# the start, as a QUICK PLAY host); no START from here (one in the race pauses it)
+wait_game 'cars step' 600
 note "racing"
 hb() { echo "burst $1 $2 $3" >> "$H/cmds.txt"; }
 burst race 120 12; hb race 120 12

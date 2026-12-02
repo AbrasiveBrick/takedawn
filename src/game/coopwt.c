@@ -46,7 +46,7 @@ static int s_ntab = -1;
 static int s_on, s_host, s_creating, s_create_event = -1;
 static coop_peer s_peer;
 static uint32_t s_partner;
-static int s_started, s_finished, s_applied_race, s_written_race;
+static int s_started, s_finished;
 
 static unsigned long long cw_ms(void)
 {
@@ -204,7 +204,6 @@ static void cw_begin(int host)
     s_on = 1;
     s_host = host;
     s_started = s_finished = 0;
-    s_applied_race = s_written_race = 0;
     bo3_coop_begin(&s_peer, host, open, cw_clock, bo3_coop_xnet_send, &s_partner);
 }
 
@@ -251,8 +250,8 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
 {
     coop_msg m;
     int ev;
-    if (!bo3_coop_parse(d, len, &m))
-        return;
+    if (!BO3_COOPWT_AVAILABLE || !bo3_coop_parse(d, len, &m))
+        return;                         /* not on this disc: the host sees no HELLO, a plain race */
     if (s_on && s_host && s_peer.phase == CS_IDLE)
         return;                         /* the host has not begun: its HELLO first */
     if (!s_on) {
@@ -280,44 +279,84 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
     }
 }
 
-extern int bo3_vote_apply_key(uint32_t scr, uint32_t lo, uint32_t hi);
+extern int bo3_vote_track_of(uint32_t lo, uint32_t hi);
+#define CW_ROWS 3                   /* the vote's rows (VOTE_TRACKS) */
+
+/* the candidates: Race events open on both careers, those without gold
+ * first, one per track (the vote's rows are tracks), at most CW_ROWS */
+static int cw_candidates(const coop_event_info *out[], uint8_t tracks[], int cap)
+{
+    int pass, i, k, n = 0;
+    for (pass = 0; pass < 2 && n < cap; pass++)
+        for (i = 0; i < s_ntab && n < cap; i++) {
+            const coop_event_info *e = &s_tab[i];
+            int t, gold, dup = 0;
+            if (!cw_offered(e) || !bo3_coop_bit(s_peer.open, e->id) || !bo3_coop_bit(s_peer.popen, e->id))
+                continue;
+            gold = cw_stored(e->id) >= COOP_GOLD;
+            if (gold != pass)
+                continue;
+            if ((t = bo3_vote_track_of((uint32_t)e->track_key, (uint32_t)(e->track_key >> 32))) < 0)
+                continue;
+            for (k = 0; k < n; k++)
+                dup |= tracks[k] == (uint8_t)t;
+            if (dup)
+                continue;
+            out[n] = e;
+            tracks[n++] = (uint8_t)t;
+        }
+    return n;
+}
 
 int bo3_coopwt_host_frame(uint32_t scr, int players, int idle)
 {
-    const coop_event_info *e;
     uint32_t ids[8];
-    int n;
+    (void)scr;
+    (void)idle;
     if (!s_on || !s_host)
         return -1;
     if (s_peer.phase == CS_IDLE) {
-        if ((n = xnet_hle_vote_members(ids, 8)) < 1 || players < 2)
+        if (xnet_hle_vote_members(ids, 8) < 1 || players < 2)
             return 0;
         s_partner = ids[0];
         cw_begin(1);
         CW_LOG("host: the partner is here: HELLO");
     }
+    if (s_peer.partner == CP_OLD)
+        return -1;                      /* an older partner: the plain game and its vote */
     if (players < 2 || !s_peer.ready || s_peer.partner != CP_COOP)
         return 0;
-    if (s_peer.phase == CS_HELLO || s_peer.phase == CS_DONE) {
-        if (!(e = cw_first(s_peer.open, s_peer.popen))) {
-            CW_LOG("no Race event is open on both careers");
-            return 0;
+    return 1;
+}
+
+int bo3_coopwt_pool(uint8_t *tracks, int cap)
+{
+    const coop_event_info *e[CW_ROWS];
+    int n = cw_candidates(e, tracks, cap < CW_ROWS ? cap : CW_ROWS), k;
+    for (k = 0; k < n; k++)
+        CW_LOG("host: on offer, event %u (track %u%s)", e[k]->id, tracks[k], cw_stored(e[k]->id) >= COOP_GOLD ? ", gold already" : "");
+    if (!n)
+        CW_LOG("no Race event is open on both careers");
+    return n;
+}
+
+void bo3_coopwt_voted(int track)
+{
+    const coop_event_info *e[CW_ROWS];
+    uint8_t t[CW_ROWS];
+    int n = cw_candidates(e, t, CW_ROWS), k;
+    for (k = 0; k < n; k++)
+        if (t[k] == (uint8_t)track) {
+            if (bo3_coop_pick(&s_peer, e[k]))
+                CW_LOG("host: event %u picked (race %u), track %d", e[k]->id, s_peer.race, track);
+            return;
         }
-        if (bo3_coop_pick(&s_peer, e))
-            CW_LOG("host: event %u picked (race %u), track %08X:%08X", e->id, s_peer.race,
-                   (uint32_t)e->track_key, (uint32_t)(e->track_key >> 32));
-    }
-    if (s_peer.phase == CS_PICKED && s_applied_race != s_peer.race && idle) {
-        s_applied_race = s_peer.race;
-        bo3_vote_apply_key(scr, (uint32_t)s_peer.pick.track_key, (uint32_t)(s_peer.pick.track_key >> 32));
-    }
-    return s_applied_race == s_peer.race && bo3_coop_pick_ready(&s_peer);
+    CW_LOG("host: track %d is no candidate's: no pick", track);
 }
 
 int bo3_coopwt_holds_start(void)
 {
-    return s_on && s_host && s_peer.partner == CP_COOP && !(s_peer.phase == CS_PICKED && bo3_coop_pick_ready(&s_peer) &&
-                                                            s_applied_race == s_peer.race);
+    return s_on && s_host && s_peer.partner == CP_COOP && !(s_peer.phase == CS_PICKED && bo3_coop_pick_ready(&s_peer));
 }
 
 void bo3_coopwt_flip(void)

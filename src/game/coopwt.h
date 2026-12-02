@@ -16,6 +16,16 @@
 #define BO3_COOPWT_H
 
 #include <stdint.h>
+#include "region.h"
+
+/* PAL (Fr/De/It) only for now: the AI rivals' hook (sub_001AAFB0) is mapped
+ * on that disc alone. Elsewhere the online page has no WORLD TOUR CO-OP line
+ * and nothing here runs. */
+#if defined(BO3_REGION_PAL) && BO3_REGION_PAL && !(defined(BO3_REGION_PAL_ENSV) && BO3_REGION_PAL_ENSV)
+#define BO3_COOPWT_AVAILABLE 1
+#else
+#define BO3_COOPWT_AVAILABLE 0
+#endif
 
 /* the online page's WORLD TOUR CO-OP line was chosen: arm the host */
 void bo3_coopwt_host_create(void);
@@ -28,9 +38,15 @@ int  bo3_coopwt_request(uint32_t *mode, uint32_t *lo, uint32_t *hi);
 int  bo3_coopwt_tag(void);
 /* a side-channel packet of kind VK_COOP (vote.c's drain) */
 void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len);
-/* the host's lobby frame instead of the vote (vote.c): -1 not co-op, else as
- * bo3_vote_host_frame (1 once the track is applied) */
+/* the host's lobby frame, before the vote (vote.c): -1 not co-op (or an
+ * older partner: the plain game), 0 wait (the HELLOs), 1 the vote runs as
+ * the event picker */
 int  bo3_coopwt_host_frame(uint32_t scr, int players, int idle);
+/* the picker's rows: the vote's track numbers of the events on offer (open
+ * on both careers, those without gold first, one per track); how many */
+int  bo3_coopwt_pool(uint8_t *tracks, int cap);
+/* the vote's winner: the event of that track is picked (PICK) */
+void bo3_coopwt_voted(int track);
 /* the host's start waits for the guest to have the event */
 int  bo3_coopwt_holds_start(void);
 /* every flip (online.c): resends, the race's start and finish, the medal */
