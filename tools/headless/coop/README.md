@@ -50,14 +50,20 @@ A stage (0x20 bytes, at +0C, +10 of them): track key (8; the same key the
 online create request takes, e.g. EA5D4000:C4BD58C9), a text key (8), the
 stage number, **the mode**, a flag (direction?), 0.
 
-| type | records | stages | stage mode | reading |
-|---|---|---|---|---|
-| 1 | 18 | 1 | 0 | Race (event 0, Silver Lake's first, is "NOUVELLE COURSE") |
-| 6 | 7 | 1 | 1 | Road Rage |
-| 8 | 15 | 1 | 0 | Face-Off (a reward key: the car won) |
-| 2 | 9 | 2-4 | 0 | Grand Prix |
-| 7 | 17 | 1 | 3 | Burning Lap |
-| 9 | 18 | 1 | 4 | Eliminator / specials (16 of them in the 6th group) |
+| type | stage mode (career) | reading |
+|---|---|---|
+| 1 | 0 | Race |
+| 8 | 0 | Face-Off (a reward key: the car won) |
+| 2 | 0 | Grand Prix (2-4 stages) |
+| 7 | 3 | **Road Rage** (takedown targets in stagehed.bin) |
+| 9 | 4 | timed events (time targets in stagehed.bin) |
+| 6 | 1 | not Road Rage (an earlier reading of this table was wrong) |
+
+Medal targets: Data/stagehed.bin, records of 0x3E0 bytes from 0x278, the
+stage's text key (the stage's words 2-3) at +0x398, then three floats at
++0x3A0: gold, silver, bronze (Road Rage takedowns, e.g. 5 / 3 / 1 up to
+24 / 16 / 8; timed events seconds, gold the smallest). The title's end of a
+career Road Rage (PAL sub_00024510) compares the count with them.
 
 Crash events are not in this table (the junction list is elsewhere). The
 type names are a reading of the counts and modes: still to confirm on the
