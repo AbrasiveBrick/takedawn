@@ -1723,6 +1723,30 @@ void bo3_coop_racers(void (*gen)(void))
     n = env > 0 ? env : bo3_coopwt_ai();
     if (n > 4)
         n = 4;
+    {
+        /* Road Rage spike: TAKEDAWN_COOP_RRMODE=1, the online race's mode object
+         * (stage +0x1B8) becomes the career's Road Rage one (game 0x4A74C0 +
+         * 0x2DA88, PAL 0x4D4F48; what sub_0005F250 sets for a career Road
+         * Rage), with the event data pointer [0x735834] and its name 0x735728
+         * logged first */
+        static int rr = -1;
+        if (rr < 0) {
+            const char *e = getenv("TAKEDAWN_COOP_RRMODE");
+            rr = e ? atoi(e) : 0;
+        }
+        if (rr > 0 && (int32_t)net > 0 && desc >= 0x10000u && desc < 0x04000000u) {
+            uint32_t ev = MEM32(0x735834u);
+            char name[64];
+            memcpy(name, HP(0x735728u), 63);
+            name[63] = 0;
+            xnet_hle_log("[COOP] RR spike: stage %08x vt %08x mode %08x vt %08x -> 004d4f48; event data %08x '%s', its +0x3A0 %08x %08x %08x",
+                         desc, MEM32(desc), MEM32(desc + 0x1B8u), MEM32(MEM32(desc + 0x1B8u)), ev, name,
+                         ev >= 0x10000u && ev < 0x04000000u ? MEM32(ev + 0x3A0u) : 0,
+                         ev >= 0x10000u && ev < 0x04000000u ? MEM32(ev + 0x3A4u) : 0,
+                         ev >= 0x10000u && ev < 0x04000000u ? MEM32(ev + 0x3A8u) : 0);
+            MEM32(desc + 0x1B8u) = 0x004D4F48u;
+        }
+    }
     if (n <= 0 || (int32_t)net <= 0 || desc < 0x10000u || desc >= 0x04000000u) {
         gen();
         return;
