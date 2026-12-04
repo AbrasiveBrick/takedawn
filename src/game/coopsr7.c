@@ -57,6 +57,10 @@ static uint32_t s_cnt[BO3_SR7_SLOTS], s_cnt_sec[BO3_SR7_SLOTS];
 static struct { uint32_t slot, from, n, eax; } s_seen[512];
 static int s_nseen, s_lines;
 static volatile long s_send_n, s_send_b, s_recv_n, s_recv_b;
+/* the synchronized start (TAKEDAWN_COOP_SR7_SYNC, on by default in race /
+ * rr): the career's update waits for the online start handshake's moment */
+static int s_sync = 1, s_released, s_go_done;
+#define SHARED_CLOCK 0x005A3A28u    /* the session's shared clock (float), the start time at online + 0x58 */
 
 static unsigned long long sr7_ms(void)
 {
@@ -65,6 +69,19 @@ static unsigned long long sr7_ms(void)
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
+#endif
+}
+
+static unsigned long long wall_ms(void)
+{
+#ifdef _WIN32
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return ((((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime) - 116444736000000000ull) / 10000ull;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
     return (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
 #endif
 }
@@ -97,6 +114,7 @@ void bo3_sr7_count_recv(int bytes)
     if (s_mode > 0 && bytes > 0) { add(&s_recv_n, 1); add(&s_recv_b, bytes); }
 }
 
+#define HPTR(va) ((void *)XBOX_PTR(va))
 static int ok_va(uint32_t v) { return v >= 0x10000u && v < 0x04000000u; }
 
 /* the defaults of the career probes, from the vtable diff (README "SR7"):
@@ -139,6 +157,9 @@ static void sr7_init(void)
         e = strchr(end, ',');
         if (e) e++;
     }
+    e = getenv("TAKEDAWN_COOP_SR7_SYNC");
+    if (e)
+        s_sync = atoi(e);
     e = getenv("TAKEDAWN_COOP_SR7_NET");
     if (e) {
         unsigned lo, hi;
@@ -150,8 +171,8 @@ static void sr7_init(void)
         for (i = 0; i < (int)BO3_SR7_SLOTS; i++)
             if (s_pol[i] != 'c')
                 o += sprintf(o, " %d%c", i, s_pol[i]);
-        xnet_hle_log("[SR7] mode %s, policy (others c):%s, net range %x-%x",
-                     s_mode == M_LOG ? "log" : s_mode == M_RACE ? "race" : "rr", p, s_net_lo, s_net_hi);
+        xnet_hle_log("[SR7] mode %s, policy (others c):%s, net range %x-%x, sync start %d",
+                     s_mode == M_LOG ? "log" : s_mode == M_RACE ? "race" : "rr", p, s_net_lo, s_net_hi, s_sync);
     }
 #else
     (void)e;
@@ -207,6 +228,7 @@ void bo3_sr7_setup(uint32_t stage)
         xnet_hle_log("[SR7] not the online race's mode object: left alone");
         return;
     }
+    s_released = s_go_done = 0;
     memset(s_cnt, 0, sizeof s_cnt);
     memset(s_cnt_sec, 0, sizeof s_cnt_sec);
     s_stage = stage;
@@ -290,6 +312,37 @@ static void slot_call(uint32_t slot)
         how = 'c';
     if (how == 'n')
         how = from >= s_net_lo && from < s_net_hi ? 'o' : 'c';
+    if (s_sync && sec && s_mode >= M_RACE) {
+        if (slot == 2u && !s_released) {
+            /* the career's update waits: the online object's update alone runs
+             * its handshake (1 load sync, 3 host sends / 4 guest gets the start
+             * time, 5 waits for the shared clock); at the start time the
+             * career's update runs, its rolling start calls go (+0x1C) */
+            uint32_t st = MEM32(sec + 0x60u);
+            float clock, at;
+            memcpy(&clock, HPTR(SHARED_CLOCK), 4);
+            memcpy(&at, HPTR(sec + 0x58u), 4);
+            if (st == 5u && clock >= at) {
+                s_released = 1;
+                xnet_hle_log("[SR7] start: released at wall ms %llu, shared clock %.3f (start time %.3f), frame %u",
+                             wall_ms(), (double)clock, (double)at, MEM32(FRAME));
+            } else if (st >= 6u) {
+                s_released = 1;
+                xnet_hle_log("[SR7] start: online object already in state %u, released (wall ms %llu)", st, wall_ms());
+            } else
+                how = 'o';
+        }
+        if (slot == 7u) {
+            if (s_go_done) {
+                xnet_hle_log("[SR7] start: a second go from %08x dropped", from);
+                s_cnt[slot]++;
+                g_eax = 0;
+                g_esp = sp + 4u + ab;
+                return;
+            }
+            s_go_done = 1;
+        }
+    }
     if (how != 'o' && pvt)
         call_method(MEM32(pvt + 4u * slot), prim, sp, ab, &a, &d);
     if (how != 'c')
@@ -339,7 +392,7 @@ void bo3_sr7_flip(void)
         restore("the stage's mode changed");
     v = MEM32(OBJ_ONLINE + 0x60u);
     if (v != last60) {
-        xnet_hle_log("[SR7] online object state %d -> %u (frame %u)", (int)last60, v, MEM32(FRAME));
+        xnet_hle_log("[SR7] online object state %d -> %u (frame %u, wall ms %llu)", (int)last60, v, MEM32(FRAME), wall_ms());
         last60 = v;
     }
     if (MEM8(OBJ_ONLINE + 0x5Du) != last5d) {
@@ -355,7 +408,7 @@ void bo3_sr7_flip(void)
     }
     v = MEM32(P1_CAR + 0x134Cu);
     if (v != lastph) {
-        xnet_hle_log("[SR7] p1 phase %d -> %u (frame %u)", (int)lastph, v, MEM32(FRAME));
+        xnet_hle_log("[SR7] p1 phase %d -> %u (frame %u, wall ms %llu)", (int)lastph, v, MEM32(FRAME), wall_ms());
         lastph = v;
     }
     now = sr7_ms();

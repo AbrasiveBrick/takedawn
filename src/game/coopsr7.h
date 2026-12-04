@@ -16,6 +16,9 @@
  *                            result), B both (online's result), n the online
  *                            one for callers in the net range, else career
  *   TAKEDAWN_COOP_SR7_NET=   the net range for n, "FC000-120000" (hex)
+ *   TAKEDAWN_COOP_SR7_SYNC=0 the career's rolling start as soon as it loads
+ *                            (default 1: its update waits for the online
+ *                            handshake's start time on the shared clock)
  *
  * How: the object at the stage's mode pointer gets a vtable of our own, whose
  * 65 entries are addresses the indirect-call lookup sends here (recomp_manual.c,
