@@ -124,3 +124,26 @@ copies: "S4 medal: event 0 had -1, asked 2, now 2", then the online
 autosave ("Profile 1: replaced") and back to the lobby (stay together).
 Booting the host's save again offline (peek.sh): "S4 peek: event 0 medal 2".
 The region page counts golds only (0/55 still, a silver).
+
+## Road Rage with the career's rules: paused (2026-12-04)
+
+Tanguy wants co-op Road Rage to play like the career's (a 3:00 clock,
+takedowns against the event's targets), not the online team chase (online
+mode 1). Paused for the synced-rivals work.
+
+- Spike (branch claude/coop-rr-spike, TAKEDAWN_COOP_RRMODE=1): a career Road
+  Rage is set up by PAL sub_0005F250: mode object pointer 0x4D4AA8 =
+  0x4D4F48 (game 0x4A74C0 + 0x2DA88, vtable 0x3A9A98, mode index 3) and 3 AI
+  rivals (0x4D499C). Putting 0x4D4F48 in an online race's stage (+0x1B8)
+  gives the career HUD (TAKEDOWNS), but the guest showed "connection with the
+  other players interrupted" and the other player's car stayed at the start:
+  the online race's own mode object (vtable 0x3A9F50) is what keeps the copies
+  linked. Not usable as is.
+- Plan B (this branch, claude/coop-roadrage-rules, built, not tested): the
+  online Single Race (mode 0) with the rules in coopwt.c (cw_rr_tick): the
+  clock from the GO (car +0x10DC race time, 180 s; TAKEDAWN_COOP_RR_SECS for
+  tests), the title's takedown count (car +0x113C), the time and takedowns
+  over the game (xnet_hle_message, the overlay's banner), the race ended at
+  0:00 by the car's event phase 3, 3 rivals, the medal from the takedowns
+  against stagehed.bin's targets. Untested: whether phase 3 ends the race
+  cleanly for both copies, and whether the online race counts takedowns.
