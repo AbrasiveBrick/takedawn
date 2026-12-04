@@ -206,3 +206,37 @@ Found on the way / still open:
   (career answer) were fine in these runs.
 - The guest's video covers the race only (record.py starts with the driver's
   first burst).
+
+## SR2 (receive path), static reading (2026-12-04)
+
+How the title carries the other player's car (PAL, from the generated code;
+a decoder run against the cars step lines is still to do):
+
+- **Send**: the session's peer loop (0xFCCF0) calls 0x102400(P) for each
+  peer P: when P+0x5D4 and not P+0x5D5 and [0x5A3A70] != -1, it takes ONE
+  car, the local player's, [0x64B69C + 0x30 * [0x73BE9C]] (its matrix at
+  car + 0xB0), and builds the record with 0x103CB0 (eax the matrix, [ebp+8]
+  the record). The mode's +0x94 == 3 sends nothing. So the title's car
+  packet carries one car: the host's AI need the builder called on each AI
+  car and our own carriage (SR1 / SR6), or phantom peers (option C).
+- **Receive**: 0x100F10 (ecx = P, eax = the sequence) checks the sequence
+  against P+0x5E0 (the frame offset) and keeps the record at P+0x938 (byte 0
+  bit 0: a new one); 0x101610 (esi = P) applies it to P+0x6F0, the remote
+  car's controller: decoder 0x104310 (eax = controller + 0x19C0, the
+  matrix; then + 0x1A00, + 0x1A10, + 0x1A20 the flags, a local, the
+  sequence). 16-bit sequence with wrap (0x5555 / 0xAAAA); a gap over 4 sets
+  [0x4D5688]. Then the mode's +0x94: class 0 (online) puts the speed (int x
+  [0x3B19CC]) at controller + 0x16C4; class 6 (career) does nothing (part of
+  why SR7's first swap lost the other car).
+- **The record** (48 bytes at P+0x938): +0x00 flags (bit 0 full state);
+  +0x10..0x12 the orientation in three bytes (0x103330 makes the matrix;
+  0x103000 packs it); +0x13 a byte; +0x14 / 0x16 / 0x18 the position, u16
+  each over the world's bounds ([0x753070] .. [0x753080], widened by
+  [0x40A530]) times [0x384508]; +0x1A .. 0x1E the velocity and +0x20 .. 0x24
+  the angular velocity, 8.7 fixed each (low byte x [0x3B1E60] + high & 0x7F,
+  the high bit the sign); +0x26 a u16; +0x2C, +0x2D flag bits (boost, brake,
+  lights: the controller's +0x14 .. +0x1A bytes, +0x24, +0x28, +0x2C);
+  +0x2E, +0x2F bytes.
+- 0x1034B0 (from 0x1042B0) and 0x1039C0 (from 0x101850) are a second
+  encoder / decoder pair (another message type, to read); 0x101480 (from
+  0x101AF0) is a second receive handler with the same decoder.
