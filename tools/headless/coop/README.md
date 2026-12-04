@@ -147,3 +147,9 @@ mode 1). Paused for the synced-rivals work.
   0:00 by the car's event phase 3, 3 rivals, the medal from the takedowns
   against stagehed.bin's targets. Untested: whether phase 3 ends the race
   cleanly for both copies, and whether the online race counts takedowns.
+
+**Superseded (2026-12-04):** Tanguy chose to build co-op on the career's own
+race (event setup, mode object, HUD, results) with the online network duties
+kept alongside. Plan B above (our own clock on the online race) will not be
+continued; co-op Road Rage returns in phase 1 of the synced-rivals plan
+(https://claude.ai/artifact/FLbU2bhkMUXo4RxDtcWiSf).
