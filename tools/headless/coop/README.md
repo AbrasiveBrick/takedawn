@@ -118,3 +118,85 @@ copies: "S4 medal: event 0 had -1, asked 2, now 2", then the online
 autosave ("Profile 1: replaced") and back to the lobby (stay together).
 Booting the host's save again offline (peek.sh): "S4 peek: event 0 medal 2".
 The region page counts golds only (0/55 still, a silver).
+
+## SR7: the career's mode object online (2026-12-04)
+
+Question: what does the online race's mode object do that keeps two copies
+linked, and can a career race (its own mode object, HUD, rules) run online
+with those duties kept? **Answer: yes, for both Race and Road Rage**, with the
+duties below forwarded to the online object. Switch: `TAKEDAWN_COOP_SR7`
+(src/game/coopsr7.c; PAL, off by default, not in release builds).
+
+    S1_ENV=TAKEDAWN_COOP_SR7=log  RACE_SECS=200 tools/headless/coop/run_pair.sh sr7log
+    S1_ENV=TAKEDAWN_COOP_SR7=race RACE_SECS=200 tools/headless/coop/run_pair.sh sr7race
+    S1_ENV=TAKEDAWN_COOP_SR7=rr   RACE_SECS=200 tools/headless/coop/run_pair.sh sr7rr
+
+How it watches and probes: at the racers' setup (bo3_coop_racers, inside
+sub_00017570) the object at stage + 0x1B8 gets a vtable of our own (65
+entries at 0xFE7F4000.., resolved by recomp_lookup_manual). Each entry calls
+the original method(s) with the same stack arguments and logs every
+(slot, caller) once with its result, and counts per 2 s. `log` keeps the
+online object (pure watch); `race` / `rr` put the career object (Race
+0x4D4E60 vt 0x3AA450, Road Rage 0x4D4F48 vt 0x3A9A98) at stage + 0x1B8 and
+keep the online object (0x4D5234 vt 0x3A9F50) beside it, per slot policy
+(`TAKEDAWN_COOP_SR7_POL`, `TAKEDAWN_COOP_SR7_NET`, see coopsr7.h). No regen
+needed (no new wrapper of a title function).
+
+### The online object, method by method (PAL; vtable diff + log run)
+
+The three vtables share the base class: 65 slots, same stack arguments.
+Online-only behaviour, and what the log run saw it do during a race:
+
+| slot | online | career Race / RR | called from, in an online race |
+|---|---|---|---|
+| +0x04 init | 0x29A20: state +0x60 = 1, 0x4D56B0 = 2, clears +0x44/+0x5C/+0x5D | 0x271C0 / 0x25450 | 0x17841, once, at setup |
+| +0x08 update | 0x29A70: every frame `sub_000FD1E0(0x572C90, 0)` (the session tick: peers, sync clock, the callbacks below), then the state machine at +0x60: 1 load sync (0x2A1B0), 2 → 3 host / 4 guest, 3 host sends the start time to each peer (0x2A2D0: peer +0xBE0.., flag +0xBD0), 4 guest waits for it (0x2A590), 5 waits for the shared clock 0x5A3A28 to reach +0x58 then 0x72620 (the countdown), 6 racing, 7/8 finish (0x2A720, 0x2A870: results 0x62170) | 0x248D0 / 0x25460 (their own flow at +0x40) | 0x1AD51, every frame |
+| +0x1C go | 0x29BE0: 0x29D20 (0xFD760, 0x1B4560, 0x1B5DC0), state 6 | 0x25D80 | 0x66D4A once at the start (online); 0x24C4B in the career's update (probe) |
+| +0x70 session tick | 0x2A190: `sub_000FD1E0(0x572C90, 1)` | 0x20DE0 (nothing) | 0x16AB9, every loading frame (~245) |
+| +0x80 / +0xC4 / +0xC8 | session callbacks (0xFD0C0, 0xFE700, 0xFE680 call them through [0x4D5690] + 0x1B8); +0xC8 = the "go on" byte +0x5D (stay.h) | 0x24FB0 (nothing) | **never during the race**: the results only |
+| +0x90 class | 0x156A0: 7 | Race 0x24FA0: 0, RR 0x17860: 3 | 0x173F6 (130k), 0x10D57F, 0x11C60F, 0x194400, 0x14CCFE, ... |
+| +0x94 class | 0x24FA0: 0 | 0x156C0: 6 | net/net-car code 0x10155A, 0x10177D, 0x10247E (switch on 0..5: 6 falls out), 0x10D13F.., 0x11C61E.., 0x114D88..; also 0x17405 (stage), 0x19440F, 0x57942 |
+| +0x28..+0x40, +0x3C | 3, 4, 1, 0x10, 0, 3, -1 | Race 1, 2, 1, .., 0, 3, 1 / RR 7, 1, 3, .., 1, 0, 2 | HUD/flow queries (0x1AC67, 0x18EB59, 0x18C2AA, 0x195xxx..0x19Axxx) |
+| +0x0C, +0x48..+0x64, +0xD8..+0xE4 | rumble at the finish, takedown / crash scoring for the online scores | career scoring | car events, a few times a race |
+
+So the link rests on: (1) init; (2) the update every frame (the session tick
+and the start handshake); (3) the session tick +0x70 while loading; (4) the
+class queries: the network and network-car code (0x101xxx..0x11Cxxx) asks
++0x90 / +0x94 and does nothing for a career class (+0x94 = 6). The earlier RR
+spike lost the link because the career object answered all four (no update of
+the online object, no session tick, +0x94 = 6 to the net code).
+
+### Probe: career object at stage + 0x1B8, the online object beside it
+
+Default policy (coopsr7.c default_policy): init, update, restart, go: both
+(career first, career's result); +0x70, +0x80, +0xC8: online only; +0xCC,
++0xD8, +0xDC: both; class queries +0x24..+0x40, +0x90, +0x94: the online
+answer for callers in 0xFC000..0x120000 (the net code), the career's for all
+others; everything else career only.
+
+| run | mode | link (3:20 of race) | other car on each copy | HUD |
+|---|---|---|---|---|
+| sr7log | online (watch only) | up, link 3, 15-18 sends / 2 s | moves (path ~3400 / 4000 u) | online |
+| sr7race | career Race 0x4D4E60 | up all along, no loss, no "interrupted" | moves on both (path ~4200 / 3200 u) | race HUD (POS n/2, SCORE, TOUR; looks the same as online) |
+| sr7rr | career Road Rage 0x4D4F48 | up all along, no loss | moves on both (path ~3900 / 3400 u) | **career Road Rage**: the ROAD RAGE intro, TAKEDOWNS counter, crash cam |
+
+Runs: build/coop-runs/sr7log, sr7race, sr7rr (logs: run?/log.txt, `[SR7]`);
+videos ~/Videos/takedawn-coop-tests/sr7{log,race,rr}-{host,guest}.mp4.
+
+Found on the way / still open:
+- **The start is not shared.** The career's update calls go (+0x1C, from
+  0x24C4B) on its first frame: the online object jumps 1 -> 6 and skips its
+  start handshake (states 2-5), there is no countdown, and each copy starts
+  when its own load ends (~3 s apart here, 1.7 s for the online race, both
+  sampled every 2 s). Next step: hold the career's go until the online object
+  has passed state 5 (or run the online countdown, 0x72620, and give the
+  career its go then).
+- The end is untested: the race was cut at 200 s. The finish, the results
+  and the "go on" message (+0xC8, only after the race) still need a run to
+  the end; both updates run the finish today (online states 7/8 also call
+  the results, 0x62170).
+- The net range for the class queries is a reading of the callers, not of
+  every one: 0x173F6 / 0x17405 (stage, career answer) and 0x194400 / 0x57942
+  (career answer) were fine in these runs.
+- The guest's video covers the race only (record.py starts with the driver's
+  first burst).

@@ -52,6 +52,7 @@
 #include "lobbystatus.h"
 #include "xboxlive.h"               /* CREATE GAME: a public game with a code */
 #include "coopwt.h"                 /* World Tour co-op: TKCOOP, the AI rivals, its flip */
+#include "coopsr7.h"                /* spike SR7 (a test switch) */
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -796,9 +797,13 @@ static int xnet(uint32_t va)
         return 1;
     }
     case BO3_VA(0x003393EEu, 0x003396EEu, 0x0033978Eu):
-        wsa_ret((uint32_t)xnet_hle_recvfrom(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
-                ARG(4) ? HP(ARG(4)) : NULL, ARG(5) ? (int32_t *)HP(ARG(5)) : NULL, &e), e, 24);
+    {
+        int r = xnet_hle_recvfrom(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
+                ARG(4) ? HP(ARG(4)) : NULL, ARG(5) ? (int32_t *)HP(ARG(5)) : NULL, &e);
+        bo3_sr7_count_recv(r);
+        wsa_ret((uint32_t)r, e, 24);
         return 1;
+    }
     case BO3_VA(0x003393FDu, 0x003396FDu, 0x0033979Du):
         /* the kick's reason is added inside (tag_kick, bo3_online_init). It
          * used to be added here, and the tagged length came back to the
@@ -807,9 +812,13 @@ static int xnet(uint32_t va)
         wsa_ret((uint32_t)xnet_hle_send(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3), &e), e, 16);
         return 1;
     case BO3_VA(0x00339417u, 0x00339717u, 0x003397B7u):
-        wsa_ret((uint32_t)xnet_hle_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
-                ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5), &e), e, 24);
+    {
+        int r = xnet_hle_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
+                ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5), &e);
+        bo3_sr7_count_send(r);
+        wsa_ret((uint32_t)r, e, 24);
         return 1;
+    }
     case BO3_VA(0x003393DFu, 0x003396DFu, 0x0033977Fu):            /* WSARecv(s, bufs, n, pRecvd, pFlags, pOv, cb) */
     case BO3_VA(0x00339408u, 0x00339708u, 0x003397A8u): {          /* WSASend(s, bufs, n, pSent, flags, pOv, cb) */
         uint32_t bufs = ARG(1), r;
@@ -1128,6 +1137,7 @@ void bo3_online_flip(void)
         return;
     lobby_watch();
     net_watch();
+    bo3_sr7_flip();
 }
 
 /* TAKEDAWN_NET_WATCH=1 (tests, BO-357): once a second one line per peer, read
@@ -1720,6 +1730,8 @@ void bo3_coop_racers(void (*gen)(void))
         const char *e = getenv("TAKEDAWN_COOP_AI");
         env = e ? atoi(e) : 0;
     }
+    if ((int32_t)net > 0)
+        bo3_sr7_setup(desc);        /* spike SR7: TAKEDAWN_COOP_SR7 (coopsr7.h) */
     n = env > 0 ? env : bo3_coopwt_ai();
     if (n > 4)
         n = 4;
