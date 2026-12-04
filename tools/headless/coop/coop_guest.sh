@@ -49,7 +49,11 @@ for i in $(seq 1 "${EVENTS:-1}"); do
       done_one() { [ "$(n_of 'Profile 1: replaced' "$1")" -ge "$i" ] && [ "$(n_of '\[COOP\] medals:' "$1")" -ge "$i" ]; }
       until done_one "$D/log.txt" && done_one "$H/log.txt"; do
         alive; [ $(( $(date +%s) - t )) -gt "${AFTER_WAIT:-1500}" ] && { note "event $i: not both written and saved after ${AFTER_WAIT:-1500} s"; break; }
-        press a:400 0; [ "$(n_of 'AUTOPILOT\] result' "$H/log.txt")" -ge "$i" ] && echo a:400 >> "$H/cmds.txt"; sleep 15
+        # A only on a copy that has its result and is not back in the lobby yet
+        # (an A in the lobby opens the player menu and the host's picker waits)
+        [ "$(n_of 'back to the lobby' "$D/log.txt")" -lt "$i" ] && press a:400 0
+        [ "$(n_of 'AUTOPILOT\] result' "$H/log.txt")" -ge "$i" ] && [ "$(n_of 'back to the lobby' "$H/log.txt")" -lt "$i" ] && echo a:400 >> "$H/cmds.txt"
+        sleep 15
       done
       t=$(date +%s)
       until [ "$(n_of 'back to the lobby' "$D/log.txt")" -ge "$i" ] && [ "$(n_of 'back to the lobby' "$H/log.txt")" -ge "$i" ]; do
