@@ -46,6 +46,9 @@ bo3_sr7_fn bo3_sr7_lookup(uint32_t va);
 /* the racers' setup (online.c bo3_coop_racers, inside sub_00017570): the
  * stage's mode pointer is there, the race not yet started */
 void bo3_sr7_setup(uint32_t stage);
+/* tests (TAKEDAWN_COOP_PEEK=<event>[,<event>..]): every flip, online or not,
+ * the profile's stored medal of those events, logged when it changes */
+void bo3_sr7_peek(void);
 /* every flip (online.c bo3_online_flip) */
 void bo3_sr7_flip(void);
 /* the title's sendto / recvfrom (online.c xnet; any thread) */

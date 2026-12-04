@@ -135,6 +135,7 @@ static void cw_table(void)
             e->id = (uint8_t)id;
             e->type = type == 1 ? COOP_RACE : COOP_ROADRAGE;
             e->track_key = (uint64_t)rd32(b, n, sp) | (uint64_t)rd32(b, n, sp + 4) << 32;
+            e->stage_key = (uint64_t)rd32(b, n, sp + 8) | (uint64_t)rd32(b, n, sp + 12) << 32;
             bo3_coop_limits_default(&e->limits);
             if (type == 7) {
                 /* the stage's record in stagehed.bin: its text key at +0x398 */
@@ -391,27 +392,20 @@ int bo3_coopwt_pool(uint8_t *tracks, int cap)
     return n;
 }
 
-#define CW_RACE_MODE BO3_VA(0x00463B00u, 0x00463E20u, 0x00463EC0u)   /* the race's mode (quickplay.c QP_RACE_MODE) */
-#define CW_SC_BLOCK  0x12E0u        /* the lobby screen's request block (vote.c SC_BLOCK) */
 
 void bo3_coopwt_voted(uint32_t scr, int track)
 {
+    /* the game stays an online Single Race (mode 0) whatever the event: each
+     * copy runs the event's own career mode in it (coopsr7.c) */
+    (void)scr;
     const coop_event_info *e[CW_ROWS];
     uint8_t t[CW_ROWS];
     int n = cw_candidates(e, t, CW_ROWS), k;
     for (k = 0; k < n; k++)
         if (t[k] == (uint8_t)track) {
-            uint32_t mode = (uint32_t)bo3_coop_mode(e[k]->type);
             if (bo3_coop_pick(&s_peer, e[k]))
                 CW_LOG("host: event %u picked (race %u), track %d, %s", e[k]->id, s_peer.race, track,
                        e[k]->type == COOP_ROADRAGE ? "Road Rage" : "Race");
-            /* the event's online mode with its track, by the same update
-             * (the request block's +0x14 and the race's mode) */
-            if (scr && CW_M32(scr + CW_SC_BLOCK + 0x14u) != mode) {
-                CW_LOG("host: the game's mode %u -> %u", CW_M32(scr + CW_SC_BLOCK + 0x14u), mode);
-                CW_M32(scr + CW_SC_BLOCK + 0x14u) = mode;
-                CW_M32(CW_RACE_MODE) = mode;
-            }
             return;
         }
     CW_LOG("host: track %d is no candidate's: no pick", track);
@@ -438,6 +432,14 @@ void bo3_coopwt_flip(void)
     }
     if (s_peer.partner != CP_COOP)
         return;
+    if (s_peer.phase == CS_DONE && !s_peer.out_live) {
+        /* the medal may have opened events: the partner hears of it before
+         * the host's next pick */
+        uint8_t open[COOP_BITMAP];
+        cw_open_bits(open);
+        if (bo3_coop_reopen(&s_peer, open))
+            CW_LOG("open events changed: a HELLO with them");
+    }
     phase = CW_M32(CW_CAR1 + CW_CAR_PHASE);
     if (phase == 2 && !s_started && s_peer.phase == CS_PICKED) {
         if (bo3_coop_race_start(&s_peer)) {
@@ -469,7 +471,51 @@ void bo3_coopwt_flip(void)
 
 int bo3_coopwt_ai(void)
 {
+    /* the career base (coopsr7.c) races the two humans alone for now; the
+     * event's own rivals come with the synced rivals (plan phase 2) */
+    if (bo3_coopwt_career(NULL, NULL, NULL))
+        return 0;
     return s_on && s_peer.partner == CP_COOP ? CW_AI : 0;
+}
+
+int bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap)
+{
+    uint8_t *sh, kb[8];
+    size_t shn, k;
+    int got = 0;
+    FILE *fs = cw_open_data("stagehed.bin");
+    if (!fs || cap < 0x3E0)
+        return fs ? (fclose(fs), 0) : 0;
+    sh = malloc(1u << 20);
+    shn = sh ? fread(sh, 1, 1u << 20, fs) : 0;
+    fclose(fs);
+    for (k = 0; k < 8; k++)
+        kb[k] = (uint8_t)(key >> (8 * k));
+    for (k = 0x278u + 0x398u; sh && k + 0x48u <= shn; k += 0x3E0u)
+        if (!memcmp(sh + k, kb, 8)) {
+            memcpy(out, sh + k - 0x398u, 0x3E0);
+            got = 1;
+            break;
+        }
+    free(sh);
+    return got;
+}
+
+int bo3_coopwt_career(int *event, int *type, uint64_t *stage_key)
+{
+    const coop_event_info *e;
+    if (!s_on || s_peer.partner != CP_COOP || s_peer.phase < CS_PICKED)
+        return 0;
+    e = bo3_coop_find(s_tab, s_ntab > 0 ? s_ntab : 0, s_peer.pick.event);
+    if (!e)
+        return 0;
+    if (event)
+        *event = e->id;
+    if (type)
+        *type = e->type;
+    if (stage_key)
+        *stage_key = e->stage_key;
+    return 1;
 }
 
 void bo3_coopwt_end(const char *why)

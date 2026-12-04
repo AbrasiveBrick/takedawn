@@ -1133,6 +1133,7 @@ static void net_watch(void);
 
 void bo3_online_flip(void)
 {
+    bo3_sr7_peek();                 /* tests: TAKEDAWN_COOP_PEEK (coopsr7.h), offline too */
     if (!xnet_hle_started())
         return;
     lobby_watch();

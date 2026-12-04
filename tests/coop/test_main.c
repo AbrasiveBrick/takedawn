@@ -456,6 +456,25 @@ static void test_flow(void)
     CHECK(bo3_coop_finish(&b, COOP_NONE) == CE_DONE && b.team == COOP_SILVER);
     CHECK(deliver(&a, &s_to_a) == CE_DONE && a.team == COOP_SILVER);
 
+    /* a medal opened events: the HELLO again, the partner's view follows */
+    {
+        uint8_t more[COOP_BITMAP];
+        memcpy(more, b.open, COOP_BITMAP);
+        more[0] ^= 1;                               /* a changed bitmap */
+        CHECK(!bo3_coop_reopen(&b, more));          /* b's MEDAL still waits for its ACK */
+        deliver(&b, &s_to_b);
+        CHECK(!b.out_live);
+        CHECK(!bo3_coop_reopen(&b, b.open));        /* nothing new: nothing sent */
+        CHECK(bo3_coop_reopen(&b, more) && b.out_live && b.out.type == CM_HELLO);
+        CHECK(!bo3_coop_reopen(&b, more));          /* the HELLO still unacked */
+        deliver(&a, &s_to_a);
+        CHECK(!memcmp(a.popen, more, COOP_BITMAP));
+        deliver(&b, &s_to_b);
+        CHECK(!b.out_live && b.phase == CS_DONE);
+        race_to_start(&a, &b, 2);                   /* and the races go on */
+        CHECK(a.race == 3);
+    }
+
     /* an event only one side has open is never picked */
     all_open(open);
     pair(&a, &b);

@@ -5,6 +5,7 @@
  */
 #include "coopsr7.h"
 #include "coopwt.h"
+#include "coop.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,10 +19,13 @@
 
 extern void BO3_SUB(sub_001D2879, sub_001D2B99, sub_001D2C39)(void);   /* the title heap's alloc */
 
+/* the career base runs in every PAL build when co-op races (coopwt.h); the
+ * TAKEDAWN_COOP_SR7* switches are tests, not in release builds */
+#define SR7_BUILT BO3_COOPWT_AVAILABLE
 #if BO3_COOPWT_AVAILABLE && !defined(BO3_RELEASE_BUILD)
-#define SR7_BUILT 1
+#define SR7_TESTS 1
 #else
-#define SR7_BUILT 0
+#define SR7_TESTS 0
 #endif
 
 /* PAL addresses (README "SR7") */
@@ -48,7 +52,8 @@ static const uint8_t k_argb[BO3_SR7_SLOTS] = {
     12
 };
 
-static int s_mode = -1;
+static int s_mode = -1;     /* the test switch (TAKEDAWN_COOP_SR7), M_OFF in a release */
+static int s_cur;           /* this race: the test's mode, or M_RACE / M_RR for a co-op event */
 static char s_pol[BO3_SR7_SLOTS];
 static uint32_t s_net_lo = 0xFC000u, s_net_hi = 0x120000u;
 static uint32_t s_vt;               /* our vtable (title heap) */
@@ -59,7 +64,7 @@ static int s_nseen, s_lines;
 static volatile long s_send_n, s_send_b, s_recv_n, s_recv_b;
 /* the synchronized start (TAKEDAWN_COOP_SR7_SYNC, on by default in race /
  * rr): the career's update waits for the online start handshake's moment */
-static int s_sync = 1, s_released, s_go_done;
+static int s_sync = 1, s_released, s_go_done, s_pol_env;
 /* the post-race (TAKEDAWN_COOP_SR7_POST, on by default in race / rr): once the
  * career's results screen (flow 0x210) ends, the stage's mode is the online
  * object again and the title's online post-race runs */
@@ -110,12 +115,12 @@ static void add(volatile long *v, long n)
 
 void bo3_sr7_count_send(int bytes)
 {
-    if (s_mode > 0 && bytes > 0) { add(&s_send_n, 1); add(&s_send_b, bytes); }
+    if (s_cur > 0 && bytes > 0) { add(&s_send_n, 1); add(&s_send_b, bytes); }
 }
 
 void bo3_sr7_count_recv(int bytes)
 {
-    if (s_mode > 0 && bytes > 0) { add(&s_recv_n, 1); add(&s_recv_b, bytes); }
+    if (s_cur > 0 && bytes > 0) { add(&s_recv_n, 1); add(&s_recv_b, bytes); }
 }
 
 #define HPTR(va) ((void *)XBOX_PTR(va))
@@ -129,7 +134,7 @@ static void default_policy(void)
     int i;
     for (i = 0; i < (int)BO3_SR7_SLOTS; i++)
         s_pol[i] = 'c';
-    if (s_mode == M_LOG)
+    if (s_cur == M_LOG)
         return;
     s_pol[0] = s_pol[1] = s_pol[2] = 'b';       /* reset, init, update */
     s_pol[4] = s_pol[5] = s_pol[7] = 'b';       /* restart, finish */
@@ -144,14 +149,16 @@ static void sr7_init(void)
 {
     const char *e;
     s_mode = M_OFF;
-#if SR7_BUILT
+#if SR7_TESTS
     e = getenv("TAKEDAWN_COOP_SR7");
     if (e && !strcmp(e, "log")) s_mode = M_LOG;
     else if (e && !strcmp(e, "race")) s_mode = M_RACE;
     else if (e && !strcmp(e, "rr")) s_mode = M_RR;
     if (s_mode == M_OFF)
         return;
+    s_cur = s_mode;
     default_policy();
+    s_pol_env = 1;
     e = getenv("TAKEDAWN_COOP_SR7_POL");
     while (e && *e) {
         char *end;
@@ -200,6 +207,81 @@ static uint32_t title_alloc(uint32_t size)
 
 static void flow_trace_install(void);
 
+/* ---- the event's career context (co-op): what the career's own rules and
+ * medal read. [0x463F28] the current event's record (the World Tour event
+ * page's walk, 0x66DF0: the career tree at [0x4D2308]); [0x735834] the stage's
+ * record of stagehed.bin (the Road Rage targets, 0x24510) ---- */
+#define CUR_EVENT   0x00463F28u
+#define EVENT_DATA  0x00735834u
+#define CAREER_TREE 0x004D2308u
+static uint32_t s_old_event, s_old_data, s_data_buf;
+static int s_ctx;
+
+/* the event's record as the World Tour event page finds it (0x66DF0): every
+ * record of every location of every region, its stage's text key (stage + 8,
+ * + 0xC) against the event's */
+static uint32_t career_record(uint64_t key)
+{
+    uint32_t t = MEM32(CAREER_TREE), regions, nreg, r, seen = 0;
+    if (!ok_va(t) || !ok_va(regions = MEM32(t + 4u)) || (nreg = MEM32(t + 8u)) > 64u) {
+        xnet_hle_log("[SR7] the career tree [%08x] = %08x has no regions", CAREER_TREE, t);
+        return 0;
+    }
+    for (r = 0; r < nreg; r++) {
+        uint32_t locs = MEM32(regions + 8u * r), nloc = MEM32(regions + 8u * r + 4u), l;
+        if (!ok_va(locs) || nloc > 64u)
+            continue;
+        for (l = 0; l < nloc; l++) {
+            uint32_t recs = MEM32(locs + 0x18u * l + 0x10u), nrec = MEM32(locs + 0x18u * l + 0x14u), k;
+            if (!ok_va(recs) || nrec > 64u)
+                continue;
+            for (k = 0; k < nrec; k++) {
+                uint32_t rec = recs + 0x40u * k, st = MEM32(rec + 0x34u);
+                seen++;
+                if (ok_va(st) && MEM32(st + 8u) == (uint32_t)key && MEM32(st + 12u) == (uint32_t)(key >> 32))
+                    return rec;
+            }
+        }
+    }
+    xnet_hle_log("[SR7] the career tree: %u regions, %u records, none with stage key %08x:%08x",
+                 nreg, seen, (uint32_t)key, (uint32_t)(key >> 32));
+    return 0;
+}
+
+static void ctx_set(int id, uint64_t key)
+{
+    uint32_t rec = career_record(key), stage;
+    uint8_t buf[0x3E0];
+    s_old_event = MEM32(CUR_EVENT);
+    s_old_data = MEM32(EVENT_DATA);
+    s_ctx = 1;
+    stage = rec ? MEM32(rec + 0x34u) : 0;
+    if (rec) {
+        MEM32(CUR_EVENT) = rec;
+    }
+    if (!s_data_buf)
+        s_data_buf = title_alloc(0x3E0u);
+    if (s_data_buf && bo3_coopwt_stagehed(key, buf, sizeof buf)) {
+        memcpy(HPTR(s_data_buf), buf, sizeof buf);
+        MEM32(EVENT_DATA) = s_data_buf;
+    }
+    xnet_hle_log("[SR7] event %d: record %08x (type %u, stage %08x, key %08x:%08x; was %08x), event data %08x (was %08x), targets %.0f/%.0f/%.0f",
+                 id, rec, rec ? MEM32(rec + 0x30u) : 0, stage, ok_va(stage) ? MEM32(stage + 8u) : 0,
+                 ok_va(stage) ? MEM32(stage + 12u) : 0, s_old_event, MEM32(EVENT_DATA), s_old_data,
+                 MEM32(EVENT_DATA) == s_data_buf ? (double)MEMF(s_data_buf + 0x3A0u) : -1.0,
+                 MEM32(EVENT_DATA) == s_data_buf ? (double)MEMF(s_data_buf + 0x3A4u) : -1.0,
+                 MEM32(EVENT_DATA) == s_data_buf ? (double)MEMF(s_data_buf + 0x3A8u) : -1.0);
+}
+
+static void ctx_restore(void)
+{
+    if (!s_ctx)
+        return;
+    s_ctx = 0;
+    MEM32(CUR_EVENT) = s_old_event;
+    MEM32(EVENT_DATA) = s_old_data;
+}
+
 static void restore(const char *why)
 {
     if (s_prim && s_prim_vt && MEM32(s_prim) == s_vt) {
@@ -207,16 +289,27 @@ static void restore(const char *why)
         xnet_hle_log("[SR7] vtable of %08x back to %08x (%s)", s_prim, s_prim_vt, why);
     }
     s_prim = s_prim_vt = s_sec = s_sec_vt = s_stage = 0;
+    ctx_restore();
 }
 
 void bo3_sr7_setup(uint32_t stage)
 {
     uint32_t mode, i;
+    int cev = -1, ctype = 0;
+    uint64_t ckey = 0;
     if (s_mode < 0)
         sr7_init();
-    if (s_mode <= M_OFF)
-        return;
     restore("a new race");
+    s_cur = s_mode;
+    if (s_cur <= M_OFF && SR7_BUILT && bo3_coopwt_career(&cev, &ctype, &ckey)) {
+        /* a co-op event: its own career mode on this copy */
+        s_cur = ctype == COOP_ROADRAGE ? M_RR : M_RACE;
+        if (!s_pol_env)
+            default_policy();
+        xnet_hle_log("[SR7] co-op event %d (%s): the career base", cev, ctype == COOP_ROADRAGE ? "Road Rage" : "Race");
+    }
+    if (s_cur <= M_OFF)
+        return;
     if (!ok_va(stage) || !ok_va(mode = MEM32(stage + STAGE_MODE))) {
         xnet_hle_log("[SR7] setup: stage %08x has no mode", stage);
         return;
@@ -230,8 +323,8 @@ void bo3_sr7_setup(uint32_t stage)
         for (i = 0; i < BO3_SR7_SLOTS; i++)
             MEM32(s_vt + 4u * i) = BO3_SR7_VA_BASE + 4u * i;
     }
-    xnet_hle_log("[SR7] setup: stage %08x ([%08x] %08x), mode %08x vt %08x; online obj +60 %u +5C %u +5D %u",
-                 stage, STAGE_PTR, MEM32(STAGE_PTR), mode, MEM32(mode), MEM32(OBJ_ONLINE + 0x60u),
+    xnet_hle_log("[SR7] setup: stage %08x ([%08x] %08x), mode %08x vt %08x, laps %u; online obj +60 %u +5C %u +5D %u",
+                 stage, STAGE_PTR, MEM32(STAGE_PTR), mode, MEM32(mode), MEM32(0x004D4E54u), MEM32(OBJ_ONLINE + 0x60u),
                  MEM8(OBJ_ONLINE + 0x5Cu), MEM8(OBJ_ONLINE + 0x5Du));
     if (mode != OBJ_ONLINE || MEM32(mode) != VT_ONLINE) {
         xnet_hle_log("[SR7] not the online race's mode object: left alone");
@@ -241,12 +334,12 @@ void bo3_sr7_setup(uint32_t stage)
     memset(s_cnt, 0, sizeof s_cnt);
     memset(s_cnt_sec, 0, sizeof s_cnt_sec);
     s_stage = stage;
-    if (s_mode == M_LOG) {
+    if (s_cur == M_LOG) {
         s_prim = OBJ_ONLINE;
         s_prim_vt = VT_ONLINE;
     } else {
-        s_prim = s_mode == M_RACE ? OBJ_RACE : OBJ_RR;
-        s_prim_vt = s_mode == M_RACE ? VT_RACE : VT_RR;
+        s_prim = s_cur == M_RACE ? OBJ_RACE : OBJ_RR;
+        s_prim_vt = s_cur == M_RACE ? VT_RACE : VT_RR;
         if (MEM32(s_prim) != s_prim_vt) {
             xnet_hle_log("[SR7] career object %08x has vt %08x, not %08x: left alone", s_prim, MEM32(s_prim), s_prim_vt);
             s_prim = s_prim_vt = s_stage = 0;
@@ -258,6 +351,19 @@ void bo3_sr7_setup(uint32_t stage)
     }
     MEM32(s_prim) = s_vt;
     flow_trace_install();
+    if (s_cur >= M_RACE && cev >= 0)
+        ctx_set(cev, ckey);
+#if SR7_TESTS
+    {
+        /* TAKEDAWN_COOP_LAPS=n (tests): the race's laps (0x4D4E54, which
+         * sub_000A3DF0 sets from the game record) */
+        const char *e = getenv("TAKEDAWN_COOP_LAPS");
+        if (e && atoi(e) > 0) {
+            xnet_hle_log("[SR7] laps %u -> %d (TAKEDAWN_COOP_LAPS)", MEM32(0x004D4E54u), atoi(e));
+            MEM32(0x004D4E54u) = (uint32_t)atoi(e);
+        }
+    }
+#endif
     xnet_hle_log("[SR7] the stage's mode is %08x (vt %08x, ours %08x), alongside %08x",
                  s_prim, s_prim_vt, s_vt, s_sec);
 }
@@ -335,7 +441,7 @@ static void slot_call(uint32_t slot)
         how = 'c';
     if (how == 'n')
         how = from >= s_net_lo && from < s_net_hi ? 'o' : 'c';
-    if (s_sync && sec && s_mode >= M_RACE) {
+    if (s_sync && sec && s_cur >= M_RACE) {
         if (slot == 2u && !s_released) {
             /* the career's update waits: the online object's update alone runs
              * its handshake (1 load sync, 3 host sends / 4 guest gets the start
@@ -368,7 +474,7 @@ static void slot_call(uint32_t slot)
     }
     if (how != 'o' && pvt)
         call_method(MEM32(pvt + 4u * slot), prim, sp, ab, &a, &d);
-    if (how != 'c' && slot == 2u && s_sync && s_released && MEM32(sec + 0x60u) == 6u && s_mode >= M_RACE) {
+    if (how != 'c' && slot == 2u && s_sync && s_released && MEM32(sec + 0x60u) == 6u && s_cur >= M_RACE) {
         /* racing: the career drives the race and its finish; of the online
          * object's update only its session tick runs (0x29A70's first call) */
         session_tick();
@@ -417,7 +523,7 @@ static void flow_call(uint32_t i)
         xnet_hle_log("[SR7] flow state %X event %u (%08x %08x %08x) from %08x, frame %u",
                      k_flow_off[i], ev, a1, a2, a3, MEM32(sp), MEM32(FRAME));
     }
-    if (k_flow_off[i] == 0x210u && ev == 5u && s_post && s_mode >= M_RACE && s_prim && s_sec && ok_va(s_stage)) {
+    if (k_flow_off[i] == 0x210u && ev == 5u && s_post && s_cur >= M_RACE && s_prim && s_sec && ok_va(s_stage)) {
         /* the career's results screen is done: instead of its post-race menu
          * (flow 0x240, single player's Continue / Retry), the online object is
          * the stage's mode again; its update (online state 6) sees every local
@@ -478,7 +584,7 @@ void bo3_sr7_flip(void)
     uint32_t v, k, np;
     char line[1400];
     int o = 0;
-    if (s_mode <= M_OFF)
+    if (s_cur <= M_OFF)
         return;
     if (s_prim && (!ok_va(s_stage) || MEM32(s_stage + STAGE_MODE) != s_prim || MEM32(s_prim) != s_vt))
         restore("the stage's mode changed");
@@ -491,8 +597,8 @@ void bo3_sr7_flip(void)
         last5d = MEM8(OBJ_ONLINE + 0x5Du);
         xnet_hle_log("[SR7] online object go-on byte +5D = %u", last5d);
     }
-    if (s_mode >= M_RACE) {
-        v = MEM32((s_mode == M_RACE ? OBJ_RACE : OBJ_RR) + 0x40u);
+    if (s_cur >= M_RACE) {
+        v = MEM32((s_cur == M_RACE ? OBJ_RACE : OBJ_RR) + 0x40u);
         if (v != last40) {
             xnet_hle_log("[SR7] career object state %d -> %u (frame %u)", (int)last40, v, MEM32(FRAME));
             last40 = v;
@@ -543,4 +649,35 @@ void bo3_sr7_flip(void)
         }
         xnet_hle_log("%s", line);
     }
+}
+
+void bo3_sr7_peek(void)
+{
+#if SR7_TESTS
+    static int init, n, ev[8], last[8];
+    uint32_t prof;
+    int k;
+    if (!init) {
+        const char *e = getenv("TAKEDAWN_COOP_PEEK");
+        init = 1;
+        while (e && *e && n < 8) {
+            ev[n] = atoi(e);
+            last[n++] = -99;
+            e = strchr(e, ',');
+            if (e) e++;
+        }
+    }
+    if (!n || !g_xbox_mem_offset)
+        return;
+    prof = MEM32(0x0044D2DCu);      /* the profile (coopwt.c CW_PROFILE_PTR) */
+    if (!ok_va(prof))
+        return;
+    for (k = 0; k < n; k++) {
+        int m = ev[k] >= 0 && ev[k] < 0x49 ? (int8_t)MEM8(prof + 0x386u + (uint32_t)ev[k]) : -99;
+        if (m != last[k]) {
+            last[k] = m;
+            xnet_hle_log("[SR7] peek: event %d medal %d", ev[k], m);
+        }
+    }
+#endif
 }
