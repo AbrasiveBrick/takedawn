@@ -37,6 +37,8 @@ extern void BO3_SUB(sub_0001BE60, sub_0001BF80, sub_0001BF70)(void);   /* CB3Pro
 #define CW_CAR_PHASE   0x134Cu      /* 1 before the GO, 2 in play, 3 finished */
 #define CW_CAR_PLACE   0x10D0u      /* int16, 1 = first */
 #define CW_CAR_TAKEDOWNS 0x113Cu    /* the takedowns the HUD shows (its takedown handler, PAL sub_000261C0) */
+#define CW_CAR_TIME    0x10DCu      /* float: the race time, s */
+#define CW_RR_SECS     180          /* a career Road Rage's clock (3:00) */
 #define CW_AI          4            /* rivals in a co-op race */
 
 #define CW_LOG(...) do { char _m[300]; snprintf(_m, sizeof _m, __VA_ARGS__); \
@@ -284,7 +286,7 @@ int bo3_coopwt_request(uint32_t *mode, uint32_t *lo, uint32_t *hi)
     s_creating = 0;
     if (!e)
         return 0;
-    *mode = (uint32_t)bo3_coop_mode(e->type);
+    *mode = 0;                          /* the online race; a Road Rage's career rules are ours (cw_rr_tick) */
     *lo = (uint32_t)e->track_key;
     *hi = (uint32_t)(e->track_key >> 32);
     /* the HELLO waits for the partner (its 5 s clock with it) */
@@ -401,7 +403,7 @@ void bo3_coopwt_voted(uint32_t scr, int track)
     int n = cw_candidates(e, t, CW_ROWS), k;
     for (k = 0; k < n; k++)
         if (t[k] == (uint8_t)track) {
-            uint32_t mode = (uint32_t)bo3_coop_mode(e[k]->type);
+            uint32_t mode = 0;          /* the online race: Road Rage's rules are ours (cw_rr_tick) */
             if (bo3_coop_pick(&s_peer, e[k]))
                 CW_LOG("host: event %u picked (race %u), track %d, %s", e[k]->id, s_peer.race, track,
                        e[k]->type == COOP_ROADRAGE ? "Road Rage" : "Race");
@@ -420,6 +422,44 @@ void bo3_coopwt_voted(uint32_t scr, int track)
 int bo3_coopwt_holds_start(void)
 {
     return s_on && s_host && s_peer.partner == CP_COOP && !(s_peer.phase == CS_PICKED && bo3_coop_pick_ready(&s_peer));
+}
+
+/* A co-op Road Rage is the online race with the career's Road Rage rules on
+ * top (the career's own mode object cannot run online: the online race's
+ * mode object is what keeps the copies linked). The clock runs from the GO;
+ * the takedowns are the title's own count; the line over the game says both
+ * and what the medals take; when the clock is out the player's race ends
+ * (the car's event phase 3, as the title's own finish sets it). */
+static void cw_rr_tick(void)
+{
+    static int secs_cfg = -1, shown = -1;
+    const coop_event_info *e = bo3_coop_find(s_tab, s_ntab > 0 ? s_ntab : 0, s_peer.pick.event);
+    float t = *(float *)((uintptr_t)g_xbox_mem_offset + CW_CAR1 + CW_CAR_TIME);
+    int td, left;
+    char line[160];
+    if (!e || e->type != COOP_ROADRAGE)
+        return;
+    if (secs_cfg < 0) {
+        const char *v = getenv("TAKEDAWN_COOP_RR_SECS");    /* a test's shorter clock */
+        secs_cfg = v && atoi(v) > 0 ? atoi(v) : CW_RR_SECS;
+    }
+    if (!(t >= 0.0f && t < 100000.0f))
+        return;
+    td = (int)CW_M32(CW_CAR1 + CW_CAR_TAKEDOWNS);
+    left = secs_cfg - (int)t;
+    if (left < 0)
+        left = 0;
+    if (left != shown) {
+        shown = left;
+        snprintf(line, sizeof line, "ROAD RAGE  %d:%02d   TAKEDOWNS %d   (GOLD %u  SILVER %u  BRONZE %u)", left / 60,
+                 left % 60, td, e->limits.takedowns[2], e->limits.takedowns[1], e->limits.takedowns[0]);
+        xnet_hle_message(line);
+    }
+    if (left == 0) {
+        CW_LOG("Road Rage: the clock is out (%.1f s), %d takedowns: the race ends", t, td);
+        CW_M32(CW_CAR1 + CW_CAR_PHASE) = 3;
+        shown = -1;
+    }
 }
 
 void bo3_coopwt_flip(void)
@@ -446,6 +486,8 @@ void bo3_coopwt_flip(void)
             CW_LOG("racing event %u (race %u)", s_peer.pick.event, s_peer.race);
         }
     }
+    if (phase == 2 && s_started && !s_finished)
+        cw_rr_tick();
     if (phase == 3 && s_started && !s_finished) {
         const coop_event_info *e = bo3_coop_find(s_tab, s_ntab > 0 ? s_ntab : 0, s_peer.pick.event);
         int place = (int16_t)CW_M16(CW_CAR1 + CW_CAR_PLACE), medal;
@@ -469,7 +511,11 @@ void bo3_coopwt_flip(void)
 
 int bo3_coopwt_ai(void)
 {
-    return s_on && s_peer.partner == CP_COOP ? CW_AI : 0;
+    const coop_event_info *e;
+    if (!s_on || s_peer.partner != CP_COOP)
+        return 0;
+    e = bo3_coop_find(s_tab, s_ntab > 0 ? s_ntab : 0, s_peer.pick.event);
+    return e && e->type == COOP_ROADRAGE ? 3 : CW_AI;     /* a career Road Rage has 3 rivals */
 }
 
 void bo3_coopwt_end(const char *why)
