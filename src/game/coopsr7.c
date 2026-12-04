@@ -125,6 +125,8 @@ void bo3_sr7_count_recv(int bytes)
 
 #define HPTR(va) ((void *)XBOX_PTR(va))
 static int ok_va(uint32_t v) { return v >= 0x10000u && v < 0x04000000u; }
+/* the title's data, its contiguous memory (0x80000000 up) included */
+static int ok_data(uint32_t v) { return ok_va(v) || (v >= 0x80000000u && v < 0x84000000u); }
 
 /* the defaults of the career probes, from the vtable diff (README "SR7"):
  * the lifecycle and the update of both, the network's callbacks to the online
@@ -223,22 +225,22 @@ static int s_ctx;
 static uint32_t career_record(uint64_t key)
 {
     uint32_t t = MEM32(CAREER_TREE), regions, nreg, r, seen = 0;
-    if (!ok_va(t) || !ok_va(regions = MEM32(t + 4u)) || (nreg = MEM32(t + 8u)) > 64u) {
+    if (!ok_data(t) || !ok_data(regions = MEM32(t + 4u)) || (nreg = MEM32(t + 8u)) > 64u) {
         xnet_hle_log("[SR7] the career tree [%08x] = %08x has no regions", CAREER_TREE, t);
         return 0;
     }
     for (r = 0; r < nreg; r++) {
         uint32_t locs = MEM32(regions + 8u * r), nloc = MEM32(regions + 8u * r + 4u), l;
-        if (!ok_va(locs) || nloc > 64u)
+        if (!ok_data(locs) || nloc > 64u)
             continue;
         for (l = 0; l < nloc; l++) {
             uint32_t recs = MEM32(locs + 0x18u * l + 0x10u), nrec = MEM32(locs + 0x18u * l + 0x14u), k;
-            if (!ok_va(recs) || nrec > 64u)
+            if (!ok_data(recs) || nrec > 64u)
                 continue;
             for (k = 0; k < nrec; k++) {
                 uint32_t rec = recs + 0x40u * k, st = MEM32(rec + 0x34u);
                 seen++;
-                if (ok_va(st) && MEM32(st + 8u) == (uint32_t)key && MEM32(st + 12u) == (uint32_t)(key >> 32))
+                if (ok_data(st) && MEM32(st + 8u) == (uint32_t)key && MEM32(st + 12u) == (uint32_t)(key >> 32))
                     return rec;
             }
         }
@@ -255,7 +257,7 @@ static void ctx_set(int id, uint64_t key)
     s_old_event = MEM32(CUR_EVENT);
     s_old_data = MEM32(EVENT_DATA);
     s_ctx = 1;
-    stage = rec ? MEM32(rec + 0x34u) : 0;
+    stage = rec ? MEM32(rec + 0x34u) : 0;   /* (ok_data: the tree is in contiguous memory) */
     if (rec) {
         MEM32(CUR_EVENT) = rec;
     }
@@ -266,8 +268,8 @@ static void ctx_set(int id, uint64_t key)
         MEM32(EVENT_DATA) = s_data_buf;
     }
     xnet_hle_log("[SR7] event %d: record %08x (type %u, stage %08x, key %08x:%08x; was %08x), event data %08x (was %08x), targets %.0f/%.0f/%.0f",
-                 id, rec, rec ? MEM32(rec + 0x30u) : 0, stage, ok_va(stage) ? MEM32(stage + 8u) : 0,
-                 ok_va(stage) ? MEM32(stage + 12u) : 0, s_old_event, MEM32(EVENT_DATA), s_old_data,
+                 id, rec, rec ? MEM32(rec + 0x30u) : 0, stage, ok_data(stage) ? MEM32(stage + 8u) : 0,
+                 ok_data(stage) ? MEM32(stage + 12u) : 0, s_old_event, MEM32(EVENT_DATA), s_old_data,
                  MEM32(EVENT_DATA) == s_data_buf ? (double)MEMF(s_data_buf + 0x3A0u) : -1.0,
                  MEM32(EVENT_DATA) == s_data_buf ? (double)MEMF(s_data_buf + 0x3A4u) : -1.0,
                  MEM32(EVENT_DATA) == s_data_buf ? (double)MEMF(s_data_buf + 0x3A8u) : -1.0);

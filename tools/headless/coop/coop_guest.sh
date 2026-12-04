@@ -32,7 +32,9 @@ hb picker 10 8
 # lobby and the host picks again); the i-th race, result, medal and save.
 n_of() { grep -ac "$1" "$2" 2>/dev/null || echo 0; }
 for i in $(seq 1 "${EVENTS:-1}"); do
-  wait_count '\[COOP\] racing event' "$i" || die "no race $i"
+  t=$(date +%s)            # the [COOP] lines are in log.txt only (count() reads events.txt)
+  until [ "$(n_of '\[COOP\] racing event' "$D/log.txt")" -ge "$i" ]; do
+    alive; [ $(( $(date +%s) - t )) -gt "${SCENE_TIMEOUT:-300}" ] && die "no race $i"; sleep 1; done
   note "racing (event $i of ${EVENTS:-1}): $(grep -a '\[COOP\] racing event' "$D/log.txt" | tail -1 | sed 's/.*racing //')"
   burst race$i 120 12; hb race$i 120 12
   # S1 only needs the car count: RACE_SECS of racing, then stop (a full online
