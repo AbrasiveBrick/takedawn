@@ -19,6 +19,9 @@
  *   TAKEDAWN_COOP_SR7_SYNC=0 the career's rolling start as soon as it loads
  *                            (default 1: its update waits for the online
  *                            handshake's start time on the shared clock)
+ *   TAKEDAWN_COOP_SR7_POST=0 keep the career's post-race menu (default 1:
+ *                            after the career's results screen, the online
+ *                            object runs the online post-race)
  *
  * How: the object at the stage's mode pointer gets a vtable of our own, whose
  * 65 entries are addresses the indirect-call lookup sends here (recomp_manual.c,
@@ -32,7 +35,9 @@
 
 #define BO3_SR7_SLOTS    65u
 #define BO3_SR7_VA_BASE  0xFE7F4000u
-#define BO3_SR7_VA_END   (BO3_SR7_VA_BASE + BO3_SR7_SLOTS * 4u)
+#define BO3_SR7_FLOWS    8u           /* flow states traced */
+#define BO3_SR7_FVA_BASE (BO3_SR7_VA_BASE + 0x200u)
+#define BO3_SR7_VA_END   (BO3_SR7_FVA_BASE + BO3_SR7_FLOWS * 4u)
 
 /* the native method behind one of our vtable's entries (recomp_manual.c) */
 typedef void (*bo3_sr7_fn)(void);

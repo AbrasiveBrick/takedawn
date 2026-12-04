@@ -60,6 +60,10 @@ static volatile long s_send_n, s_send_b, s_recv_n, s_recv_b;
 /* the synchronized start (TAKEDAWN_COOP_SR7_SYNC, on by default in race /
  * rr): the career's update waits for the online start handshake's moment */
 static int s_sync = 1, s_released, s_go_done;
+/* the post-race (TAKEDAWN_COOP_SR7_POST, on by default in race / rr): once the
+ * career's results screen (flow 0x210) ends, the stage's mode is the online
+ * object again and the title's online post-race runs */
+static int s_post = 1;
 #define SHARED_CLOCK 0x005A3A28u    /* the session's shared clock (float), the start time at online + 0x58 */
 
 static unsigned long long sr7_ms(void)
@@ -160,6 +164,9 @@ static void sr7_init(void)
     e = getenv("TAKEDAWN_COOP_SR7_SYNC");
     if (e)
         s_sync = atoi(e);
+    e = getenv("TAKEDAWN_COOP_SR7_POST");
+    if (e)
+        s_post = atoi(e);
     e = getenv("TAKEDAWN_COOP_SR7_NET");
     if (e) {
         unsigned lo, hi;
@@ -190,6 +197,8 @@ static uint32_t title_alloc(uint32_t size)
     g_eax = a; g_ecx = c; g_edx = d; g_esp = sp;
     return p;
 }
+
+static void flow_trace_install(void);
 
 static void restore(const char *why)
 {
@@ -248,6 +257,7 @@ void bo3_sr7_setup(uint32_t stage)
         MEM32(stage + STAGE_MODE) = s_prim;
     }
     MEM32(s_prim) = s_vt;
+    flow_trace_install();
     xnet_hle_log("[SR7] the stage's mode is %08x (vt %08x, ours %08x), alongside %08x",
                  s_prim, s_prim_vt, s_vt, s_sec);
 }
@@ -274,6 +284,19 @@ static void call_method(uint32_t va, uint32_t self, uint32_t sp, uint32_t ab, ui
     *rd = g_edx;
     g_esp = sp;
     g_ecx = c; g_seh_ebp = seh; g_ebp = bp; g_ebx = b; g_esi = si; g_edi = di;
+}
+
+/* sub_000FD1E0(0x572C90, 0) (stdcall): the session's tick, as the online
+ * object's update makes it every frame */
+extern void sub_000FD1E0(void);
+static void session_tick(void)
+{
+    uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, seh = g_seh_ebp;
+    PUSH32(g_esp, 0u);
+    PUSH32(g_esp, 0x00572C90u);
+    PUSH32(g_esp, 0u);
+    sub_000FD1E0();
+    g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
 }
 
 static void seen(uint32_t slot, uint32_t from, uint32_t eax, char how)
@@ -345,6 +368,13 @@ static void slot_call(uint32_t slot)
     }
     if (how != 'o' && pvt)
         call_method(MEM32(pvt + 4u * slot), prim, sp, ab, &a, &d);
+    if (how != 'c' && slot == 2u && s_sync && s_released && MEM32(sec + 0x60u) == 6u && s_mode >= M_RACE) {
+        /* racing: the career drives the race and its finish; of the online
+         * object's update only its session tick runs (0x29A70's first call) */
+        session_tick();
+        s_cnt_sec[slot]++;
+        how = 'c';
+    }
     if (how != 'c')
         call_method(MEM32(svt + 4u * slot), sec, sp, ab, &a2, &d2);
     if (how == 'o' || how == 'B') { a = a2; d = d2; }
@@ -370,9 +400,71 @@ static const bo3_sr7_fn k_thunk[BO3_SR7_SLOTS] = {
     R(60), R(61), R(62), R(63), R(64)
 };
 
+/* ---- the flow states' trace: each state object (FLOW + off) has a vtable of
+ * one entry, its handler (event, a, b, c; ret 16). Ours logs each call that
+ * is not a plain tick, then calls the title's. ---- */
+#define FLOW_MGR 0x00567490u
+static const uint32_t k_flow_off[BO3_SR7_FLOWS] = { 0x018u, 0x178u, 0x210u, 0x228u, 0x240u, 0x4D8u, 0x030u, 0x1C8u };
+static uint32_t s_flow_vt[BO3_SR7_FLOWS], s_flow_ours;
+static uint32_t s_flow_seen[BO3_SR7_FLOWS][8];
+
+static void flow_call(uint32_t i)
+{
+    uint32_t sp = g_esp, ev = MEM32(sp + 4u), a1 = MEM32(sp + 8u), a2 = MEM32(sp + 12u), a3 = MEM32(sp + 16u);
+    uint32_t ra = 0, rd = 0, vt = s_flow_vt[i];
+    if (ev < 8u && s_flow_seen[i][ev] < 40u && (ev != 0u || s_flow_seen[i][0] < 2u)) {
+        s_flow_seen[i][ev]++;
+        xnet_hle_log("[SR7] flow state %X event %u (%08x %08x %08x) from %08x, frame %u",
+                     k_flow_off[i], ev, a1, a2, a3, MEM32(sp), MEM32(FRAME));
+    }
+    if (k_flow_off[i] == 0x210u && ev == 5u && s_post && s_mode >= M_RACE && s_prim && s_sec && ok_va(s_stage)) {
+        /* the career's results screen is done: instead of its post-race menu
+         * (flow 0x240, single player's Continue / Retry), the online object is
+         * the stage's mode again; its update (online state 6) sees every local
+         * car finished and goes on as an online race does: its results page
+         * (0x178), states 7 and 8, the host's go-on word, the autosave */
+        uint32_t sec = s_sec;
+        MEM32(s_stage + STAGE_MODE) = sec;
+        restore("the career's results are over: the online post-race");
+        xnet_hle_log("[SR7] post-race: stage mode %08x (online state %u), flow 0x210's exit not passed on",
+                     sec, MEM32(sec + 0x60u));
+        g_eax = 0;
+        g_esp = sp + 20u;
+        return;
+    }
+    if (vt)
+        call_method(MEM32(vt), g_ecx, sp, 16u, &ra, &rd);
+    g_eax = ra;
+    g_edx = rd;
+    g_esp = sp + 20u;
+}
+#define F(n) static void sr7_f##n(void) { flow_call(n); }
+F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7)
+static const bo3_sr7_fn k_fthunk[BO3_SR7_FLOWS] = { sr7_f0, sr7_f1, sr7_f2, sr7_f3, sr7_f4, sr7_f5, sr7_f6, sr7_f7 };
+
+static void flow_trace_install(void)
+{
+    uint32_t i;
+    if (s_flow_ours)
+        return;
+    s_flow_ours = title_alloc(BO3_SR7_FLOWS * 4u);
+    if (!s_flow_ours)
+        return;
+    for (i = 0; i < BO3_SR7_FLOWS; i++) {
+        uint32_t obj = FLOW_MGR + k_flow_off[i];
+        s_flow_vt[i] = MEM32(obj);
+        MEM32(s_flow_ours + 4u * i) = BO3_SR7_FVA_BASE + 4u * i;
+        /* a one-entry vtable each: point the object at its own entry */
+        MEM32(obj) = s_flow_ours + 4u * i;
+    }
+    xnet_hle_log("[SR7] flow trace on (%u states)", BO3_SR7_FLOWS);
+}
+
 bo3_sr7_fn bo3_sr7_lookup(uint32_t va)
 {
-    if (va < BO3_SR7_VA_BASE || va >= BO3_SR7_VA_END || (va & 3u))
+    if (va >= BO3_SR7_FVA_BASE && va < BO3_SR7_FVA_BASE + BO3_SR7_FLOWS * 4u && !(va & 3u))
+        return k_fthunk[(va - BO3_SR7_FVA_BASE) / 4u];
+    if (va < BO3_SR7_VA_BASE || va >= BO3_SR7_VA_BASE + BO3_SR7_SLOTS * 4u || (va & 3u))
         return 0;
     return k_thunk[(va - BO3_SR7_VA_BASE) / 4u];
 }
