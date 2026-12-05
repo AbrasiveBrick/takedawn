@@ -54,6 +54,7 @@
 #include "coopwt.h"                 /* World Tour co-op: TKCOOP, the AI rivals, its flip */
 #include "coopsr7.h"                /* spike SR7 (a test switch) */
 #include "coopsr1.h"                /* spike SR1 (a test switch) */
+void bo3_trace_flip(void);          /* tests: SR4 / SR5 (cooptrace.c) */
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -1145,6 +1146,7 @@ static void net_watch(void);
 void bo3_online_flip(void)
 {
     bo3_sr7_peek();                 /* tests: TAKEDAWN_COOP_PEEK (coopsr7.h), offline too */
+    bo3_trace_flip();               /* tests: TAKEDAWN_COOP_TRACE (cooptrace.c) */
     if (!xnet_hle_started())
         return;
     lobby_watch();
