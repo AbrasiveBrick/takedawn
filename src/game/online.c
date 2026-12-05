@@ -55,6 +55,8 @@
 #include "coopsr7.h"                /* spike SR7 (a test switch) */
 #include "coopsr1.h"                /* spike SR1 (a test switch) */
 void bo3_trace_flip(void);          /* tests: SR4 / SR5 (cooptrace.c) */
+void bo3_sr3_racers(uint32_t world); /* spike SR3 (coopsr3.c) */
+void bo3_sr3_flip(void);
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -1153,6 +1155,7 @@ void bo3_online_flip(void)
     net_watch();
     bo3_sr7_flip();
     bo3_sr1_flip();
+    bo3_sr3_flip();
 }
 
 /* TAKEDAWN_NET_WATCH=1 (tests, BO-357): once a second one line per peer, read
@@ -1752,6 +1755,8 @@ void bo3_coop_racers(void (*gen)(void))
         n = 4;
     if (n <= 0 || (int32_t)net <= 0 || desc < 0x10000u || desc >= 0x04000000u) {
         gen();
+        if ((int32_t)net > 0)
+            bo3_sr3_racers(world);  /* spike SR3: TAKEDAWN_COOP_SR3 (coopsr3.c) */
         return;
     }
     MEM32(desc + 0xACu) = (uint32_t)n;
