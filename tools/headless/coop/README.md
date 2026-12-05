@@ -448,3 +448,48 @@ both saves: event 0 medal 3, event 2 medal 0 (played), both -1 before.
 Road Rage gives no takedowns without rivals: its medals wait for the AI
 (phase 2 on). Open: the Road Rage ended at the lap's end (the career's
 Road Rage end rules with laps to check).
+
+## Spike runs SR1, SR3, SR4/SR5 step 1, SR6 step 1 (2026-12-05/06)
+
+Short two-copy runs, a plain online race (`guarded_run.sh <name> <switches>`,
+RACE_SECS 200-240).
+
+- **SR1 (sr1b, TAKEDAWN_COOP_SR1=1, coopsr1.c): passes on LAN.** The race
+  link from the title's own sendto (socket 256 to the partner's virtual
+  address :1000, a 48-byte datagram); the race socket is non-blocking
+  (FIONBIO 1). 172-byte TKAI datagrams at 20 Hz: host sent 1046, guest 1015;
+  each received 100% of the other's (1052 / 1009), 0 lost, 0 out of order, 0
+  duplicated, every one taken out in the recvfrom hook (0 reached the title);
+  link up, cars moving, one-way ~130 ms (headless flips). Not done: the relay
+  pass (no switch forces the relay; TAKEDAWN_NET_RELAY only turns it off: a
+  toolkit change).
+- **SR4 step 1 (sr1b, TAKEDAWN_COOP_TRACE=1, cooptrace.c): the reading
+  holds.** The guest's car crashed into the world (0x10E050 from 0x10E022,
+  frames 10914, 11553); on the host its record's crash flag came in (the
+  network racer's +0x1A24 = 1) and the title ran 0x10E050 on its network car
+  from 0x10F7D0 (inside 0x10F6A0), frames 11488, 12084; the crash states (1,
+  2, 4) follow the same way. A crash is state in the record.
+- **SR5 step 1 (sr1b): partial.** 0x197730 (the pending takedown check) runs
+  on each crash on both copies; no car-car contact happened (0x1981A0 0,
+  Score::Takedown 0x199160 0): a forced ram is still to do. 0x102B70 (the
+  record's event bytes) ~860 calls each.
+- **SR3 (sr3a, TAKEDAWN_COOP_SR3=1, coopsr3.c): passes (two checks open).**
+  One more network driver (racer 2, driver 0x74C580, vehicle 0x679820), its
+  receive record a copy of the other player's P (0x59E6C0) in the title's
+  heap at 0x572C98[2] without raising 0x572CB8 (0x110780 gave it its vehicle
+  through it: no write at 0x6F4), +0x1A98 = the real P. Each record the title
+  took for the real player (0x100F10) copied to the twin (x + 60 quantized
+  steps) and taken by the same function: 636 / 681 records, as many as the
+  real one's. The title counts 3 racers (POS n/3); the twin follows the real
+  remote car 1.7-1.8 units off in x (the 60 steps), y and z the same; paths
+  2985 against 2919 (host), 3546 against 3545 (guest). Open: its physics
+  when near (the near flag was 0 at the samples) and its freeze when the
+  real player goes silent.
+- **SR6 step 1 (sr6a, TAKEDAWN_COOP_SR6=1 TAKEDAWN_COOP_AI=4, coopsr6.c):
+  passes.** The builder 0x103CB0 on each AI car (matrix = AI driver + 0x10,
+  its vehicle's +0xB0 / +0xD0, the 3 control bytes packed as 0x1185D7 does,
+  the state block), decoded back by 0x104310: over 116 (host) / 112 (guest)
+  samples of 4 rivals, position error median 0.023, at most 0.040 units (the
+  u16 quantization); AI driver + 0x10 is the car's matrix exactly (0.000);
+  velocity within 0.01; the 3 control bytes round-trip; the crash flag rides
+  (+0x2C).
