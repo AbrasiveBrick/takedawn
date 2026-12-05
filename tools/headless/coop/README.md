@@ -385,3 +385,66 @@ guest's copy credits it through 0x199160 (count, boost, banner); the host
 gets type 0 through 0x102B70 for AI k (phantom peer or our carriage of rec
 +0x2D) and its 0x199160 returns 1 once. Then the reverse (AI k takes the
 guest down).
+
+## The career base: start, finish, post-race (2026-12-04)
+
+Built on SR7 (coopsr7.c):
+
+- **Start**: career races are rolling starts (the career object's +0xB8 is
+  1: the cars are let go moving, no countdown; its update needs that answer
+  to reach its racing state). The career's update is held while the online
+  object's update alone runs its start handshake (1 load sync, 3 the host
+  sends the start time / 4 the guest gets it, 5 the shared clock 0x5A3A28
+  reaching the start time at online + 0x58); then the career's update runs
+  and its go (+0x1C, from 0x24C4B) moves both on. A second go is dropped.
+  sr7sync1: released 135 ms apart (wall clock), the online race 1.7 s.
+- **Finish**: racing (online state 6), the online object's update is only
+  its session tick, sub_000FD1E0(0x572C90, 0): the career runs the finish,
+  its results (0x62170, the medal pending through 0x1E0E0) and its results
+  screen (flow 0x210).
+- **Post-race**: when flow 0x210 ends (event 5), the stage's mode is the
+  online object again instead of the career's post-race menu (flow 0x240,
+  single player's Continue / Retry, handler 0x6BAD0, which takes no input
+  online). The online object's update sees every local car finished and
+  goes as an online race does: its results page (0x178), states 7 and 8, the
+  host's go-on word (+0xC8, +0x5D), the load (0x18), the autosave (0x4D8),
+  sign-in, stay together. sr7fin4: both copies to the host's lobby, both
+  saves written. A flow-state trace (each state object's one-entry vtable
+  swapped for a logging one) shows the events.
+
+## Phase 1: World Tour co-op events on the career base (gate passed 2026-12-05)
+
+- A co-op race (coopwt.c's pick on both copies) runs the event's own career
+  mode: Race (type 1) 0x4D4E60, Road Rage (type 7) 0x4D4F48; two humans, no
+  AI. The game stays an online Single Race (no online Road Rage).
+- The event's career context: [0x463F28] = its record in the career tree
+  ([0x4D2308]: regions +4 / +8, locations 0x18 bytes with records at +0x10
+  / +0x14, records 0x40 bytes; matched by the stage's text key at record
+  +0x34 -> stage + 8, as the World Tour event page 0x66DF0 does; the tree is
+  in contiguous memory, 0x801C4800); [0x735834] = the stage's stagehed.bin
+  record (the Road Rage targets at +0x3A0), copied into the title's heap;
+  both put back at the post-race.
+- After a medal opens events, a HELLO with the new bitmap
+  (bo3_coop_reopen), so the host's next pick sees both careers as they are.
+- Tests: TAKEDAWN_COOP_LAPS=n (the race's laps, 0x4D4E54), TAKEDAWN_COOP_PEEK
+  (peek.sh: the stored medals, offline), coop_guest.sh EVENTS=n,
+  guarded_run.sh (status lines, abort on a lobby other than 127.0.0.1), the
+  test lobby's TAKEDAWN_LOBBY_RACE_HOLD_SECS (the headless races are slow:
+  the server's 12 min ran out in p1gate4).
+
+Gate run p1gate5 (`HARD=5400 SCENE_TIMEOUT=1200 EVENTS=3
+HOST_SH=coop_host.sh GUEST_SH=coop_guest.sh RACE_SECS=0 AFTER_RESULT=1
+guarded_run.sh p1gate5 TAKEDAWN_COOP_LAPS=1`):
+
+| race | event | host / guest | team medal |
+|---|---|---|---|
+| 1 | 0 Race (record 0x801C48D8) | 1st 128.1 s / 2nd 126.3 s | gold |
+| 2 | 2 Road Rage (0x801C4958, targets 5/3/1) | 1st / 2nd, 0 takedowns | none |
+| 3 | 2 Road Rage | 1st / 2nd, 0 takedowns | none |
+
+Stay together between each (a 4th race had started when the driver
+stopped); the link up all along, both cars moving on both copies. peek.sh on
+both saves: event 0 medal 3, event 2 medal 0 (played), both -1 before.
+Road Rage gives no takedowns without rivals: its medals wait for the AI
+(phase 2 on). Open: the Road Rage ended at the lap's end (the career's
+Road Rage end rules with laps to check).
