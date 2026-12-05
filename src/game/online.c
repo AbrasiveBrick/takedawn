@@ -57,6 +57,7 @@
 void bo3_trace_flip(void);          /* tests: SR4 / SR5 (cooptrace.c) */
 void bo3_sr3_racers(uint32_t world); /* spike SR3 (coopsr3.c) */
 void bo3_sr3_flip(void);
+void bo3_sr6_flip(void);            /* spike SR6 (coopsr6.c) */
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -1156,6 +1157,7 @@ void bo3_online_flip(void)
     bo3_sr7_flip();
     bo3_sr1_flip();
     bo3_sr3_flip();
+    bo3_sr6_flip();
 }
 
 /* TAKEDAWN_NET_WATCH=1 (tests, BO-357): once a second one line per peer, read
