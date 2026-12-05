@@ -53,6 +53,7 @@
 #include "xboxlive.h"               /* CREATE GAME: a public game with a code */
 #include "coopwt.h"                 /* World Tour co-op: TKCOOP, the AI rivals, its flip */
 #include "coopsr7.h"                /* spike SR7 (a test switch) */
+#include "coopsr1.h"                /* spike SR1 (a test switch) */
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -757,6 +758,7 @@ static int xnet(uint32_t va)
     case BO3_VA(0x00339344u, 0x00339644u, 0x003396E4u): wsa_ret((uint32_t)xnet_hle_closesocket(ARG(0), &e), e, 4); return 1;
     case BO3_VA(0x0033934Fu, 0x0033964Fu, 0x003396EFu): wsa_ret((uint32_t)xnet_hle_shutdown(ARG(0), (int)ARG(1), &e), e, 8); return 1;
     case BO3_VA(0x0033935Au, 0x0033965Au, 0x003396FAu):
+        bo3_sr1_ioctl(ARG(0), ARG(1), ARG(2) ? (const uint32_t *)HP(ARG(2)) : NULL);
         wsa_ret((uint32_t)xnet_hle_ioctlsocket(ARG(0), ARG(1),
                 ARG(2) ? (uint32_t *)HP(ARG(2)) : NULL, &e), e, 12);
         return 1;
@@ -800,6 +802,13 @@ static int xnet(uint32_t va)
     {
         int r = xnet_hle_recvfrom(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
                 ARG(4) ? HP(ARG(4)) : NULL, ARG(5) ? (int32_t *)HP(ARG(5)) : NULL, &e);
+        /* spike SR1: our TKAI datagrams are not the title's; the next one in
+         * their place (a non-blocking socket says would-block when none) */
+        while (r > 0 && bo3_sr1_take(ARG(0), HP(ARG(1)), r))
+            r = xnet_hle_recvfrom(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
+                    ARG(4) ? HP(ARG(4)) : NULL, ARG(5) ? (int32_t *)HP(ARG(5)) : NULL, &e);
+        if (r > 0)
+            bo3_sr1_leak(HP(ARG(1)), r);
         bo3_sr7_count_recv(r);
         wsa_ret((uint32_t)r, e, 24);
         return 1;
@@ -813,7 +822,9 @@ static int xnet(uint32_t va)
         return 1;
     case BO3_VA(0x00339417u, 0x00339717u, 0x003397B7u):
     {
-        int r = xnet_hle_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
+        int r;
+        bo3_sr1_title_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5));
+        r = xnet_hle_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
                 ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5), &e);
         bo3_sr7_count_send(r);
         wsa_ret((uint32_t)r, e, 24);
@@ -1139,6 +1150,7 @@ void bo3_online_flip(void)
     lobby_watch();
     net_watch();
     bo3_sr7_flip();
+    bo3_sr1_flip();
 }
 
 /* TAKEDAWN_NET_WATCH=1 (tests, BO-357): once a second one line per peer, read
