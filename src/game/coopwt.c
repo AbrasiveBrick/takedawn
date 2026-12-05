@@ -331,6 +331,7 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
     }
 }
 
+extern int bo3_sync_on(void);
 extern int bo3_vote_track_of(uint32_t lo, uint32_t hi);
 #define CW_ROWS 3                   /* the vote's rows (VOTE_TRACKS) */
 
@@ -474,7 +475,9 @@ int bo3_coopwt_ai(void)
     /* the career base (coopsr7.c) races the two humans alone for now; the
      * event's own rivals come with the synced rivals (plan phase 2) */
     if (bo3_coopwt_career(NULL, NULL, NULL))
-        return 0;
+        /* the career base: the host's rivals with synced rivals (phase 2,
+         * coopsync.c: the guest shows them as proxies), else none */
+        return bo3_sync_on() && s_host ? CW_AI : 0;
     return s_on && s_peer.partner == CP_COOP ? CW_AI : 0;
 }
 
@@ -500,6 +503,8 @@ int bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap)
     free(sh);
     return got;
 }
+
+int bo3_coopwt_host(void) { return s_on && s_host; }
 
 int bo3_coopwt_career(int *event, int *type, uint64_t *stage_key)
 {

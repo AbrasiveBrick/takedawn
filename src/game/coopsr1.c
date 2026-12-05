@@ -73,10 +73,21 @@ void bo3_sr1_ioctl(uint32_t s, uint32_t cmd, const uint32_t *argp)
         s_nonblock = *argp != 0;
 }
 
+extern int bo3_sync_on(void);
+extern int bo3_sync_take(const void *buf, int len);
+
+int bo3_link_send(const void *buf, int len)
+{
+    int e = 0;
+    if (!s_have)
+        return 0;
+    return xnet_hle_sendto(s_sock, buf, len, 0, s_to, s_tolen, &e) == len;
+}
+
 void bo3_sr1_title_sendto(uint32_t s, const void *buf, int len, const void *to, int tolen)
 {
     (void)buf;
-    if (!on() || !to || tolen < 8 || tolen > 16 || !racing() || len < 16 || len > 200)
+    if ((!on() && !bo3_sync_on()) || !to || tolen < 8 || tolen > 16 || !racing() || len < 16 || len > 200)
         return;
     if (!s_have || s != s_sock || memcmp(s_to, to, (size_t)tolen)) {
         memcpy(s_to, to, (size_t)tolen);
@@ -94,7 +105,11 @@ int bo3_sr1_take(uint32_t s, const void *buf, int len)
     uint32_t seq;
     unsigned long long sent_at, now;
     (void)s;
-    if (s_on <= 0 || len < 20 || memcmp(b, "TKAI", 4))
+    if (len < 20 || memcmp(b, "TKAI", 4))
+        return 0;
+    if (b[4] == 2)
+        return bo3_sync_take(buf, len);     /* the host's rivals (coopsync.c) */
+    if (s_on <= 0)
         return 0;
     memcpy(&seq, b + 8, 4);
     memcpy(&sent_at, b + 12, 8);
@@ -122,7 +137,7 @@ int bo3_sr1_take(uint32_t s, const void *buf, int len)
 
 void bo3_sr1_leak(const void *buf, int len)
 {
-    if (s_on > 0 && len >= 4 && !memcmp(buf, "TKAI", 4))
+    if (len >= 4 && !memcmp(buf, "TKAI", 4))
         s_leak++;
 }
 

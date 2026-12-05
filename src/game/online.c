@@ -58,6 +58,8 @@ void bo3_trace_flip(void);          /* tests: SR4 / SR5 (cooptrace.c) */
 void bo3_sr3_racers(uint32_t world); /* spike SR3 (coopsr3.c) */
 void bo3_sr3_flip(void);
 void bo3_sr6_flip(void);            /* spike SR6 (coopsr6.c) */
+void bo3_sync_racers(uint32_t world, int host, int rivals);   /* phase 2 (coopsync.c) */
+void bo3_sync_flip(void);
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -1158,6 +1160,7 @@ void bo3_online_flip(void)
     bo3_sr1_flip();
     bo3_sr3_flip();
     bo3_sr6_flip();
+    bo3_sync_flip();
 }
 
 /* TAKEDAWN_NET_WATCH=1 (tests, BO-357): once a second one line per peer, read
@@ -1759,6 +1762,8 @@ void bo3_coop_racers(void (*gen)(void))
         gen();
         if ((int32_t)net > 0)
             bo3_sr3_racers(world);  /* spike SR3: TAKEDAWN_COOP_SR3 (coopsr3.c) */
+        if ((int32_t)net > 0 && bo3_coopwt_career(NULL, NULL, NULL))
+            bo3_sync_racers(world, bo3_coopwt_host(), 4);   /* phase 2: the guest's proxies (coopsync.c) */
         return;
     }
     MEM32(desc + 0xACu) = (uint32_t)n;
@@ -1776,5 +1781,7 @@ void bo3_coop_racers(void (*gen)(void))
     }
     MEM32(world + 0x12B79Cu) = c;   /* region: not an address (world offsets) */
     MEM32(world + 0x12B7C4u) = k;   /* region: not an address (world offsets) */
+    if (bo3_coopwt_career(NULL, NULL, NULL))
+        bo3_sync_racers(world, bo3_coopwt_host(), (int)k);  /* phase 2: the host's rivals (coopsync.c) */
     xnet_hle_log("[COOP] racers: %u network, %u AI, %u in all", net, k, c);
 }

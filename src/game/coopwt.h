@@ -59,6 +59,8 @@ void bo3_coopwt_end(const char *why);
 /* the co-op race's event, once picked and both are co-op: its id, type
  * (COOP_RACE / COOP_ROADRAGE) and its stage's text key; 0 when none */
 int  bo3_coopwt_career(int *event, int *type, uint64_t *stage_key);
+/* this copy is the co-op game's host */
+int  bo3_coopwt_host(void);
 /* the stage's record (0x3E0 bytes) in the disc's Data/stagehed.bin by its
  * text key; 1 when found */
 int  bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap);

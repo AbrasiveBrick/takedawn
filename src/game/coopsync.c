@@ -1,0 +1,286 @@
+/*
+ * coopsync.c - World Tour co-op, plan phase 2: the host's rivals on both
+ * copies (synced rivals). PAL. During development behind TAKEDAWN_COOP_SYNC=1
+ * (the plan's switch); a co-op race on the career base only.
+ *
+ * Each car has one owner. The host races the rivals as the title's AI
+ * (racers 2..5, appended by bo3_coop_racers as v1 did); every 50 ms it
+ * builds each rival's car record with the title's own builder 0x103CB0 (the
+ * record the title sends for a player car: SR6) and sends them in one TKAI
+ * datagram (version 2) on the race link (coopsr1.c, SR1). The guest has a
+ * network driver per rival at the same racer index (SR3), each with a
+ * receive record of its own (a copy of the host's P at 0x572C98[racer],
+ * the peer count unchanged; +0x1A98 = the host's P so the title's vehicle
+ * step follows the host's silence); the newest record of each is taken by
+ * the title's own 0x100F10 every flip: the title places, predicts, runs the
+ * physics near, crashes and resets the proxy as it does the other player's
+ * car (SR4). Notes: tools/headless/coop/README.md, "Phase 2".
+ */
+#include "coopwt.h"
+#include "coop.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "recomp_types.h"
+#include "region.h"
+#include "xnet_hle.h"
+
+#define SYNC_BUILT BO3_COOPWT_AVAILABLE
+
+extern void BO3_SUB(sub_001D2879, sub_001D2B99, sub_001D2C39)(void);   /* the title heap's alloc */
+extern void sub_00103CB0(void);     /* the car record's builder (SR6) */
+extern void sub_00100F10(void);     /* a peer's car record taken (SR2, SR3) */
+extern int bo3_link_send(const void *buf, int len);
+
+#define PEERS     0x00572C98u
+#define NPEERS    0x00572CB8u
+#define RACERS    0x0073A4B8u
+#define NRACERS   0x0073A4ACu
+#define FRAME     0x004A20A4u
+#define RACE_T0   0x005A3A70u       /* the race's first frame (0x101450) */
+#define P1_PHASE  (0x0073A4E0u + 0x134Cu)
+#define P_SIZE    0x4DB0u
+#define P_REC     0x938u
+#define REC_LEN   0x30u
+#define MAXR      4
+#define SEND_MS   50
+
+static int s_on = -1;
+static int s_role;                  /* 1 host, 2 guest, this race */
+static uint32_t s_host_p, s_scratch;
+static struct { uint32_t drv, pp; int racer; } s_px[MAXR];
+static int s_npx;
+/* the guest's newest record of each racer (from the network thread maybe) */
+static volatile uint32_t s_rx_seq[6], s_rx_done[6];
+static uint8_t s_rx[6][REC_LEN];
+static volatile long s_sent, s_got, s_applied;
+
+int bo3_sync_on(void)
+{
+    if (s_on < 0) {
+        const char *e = getenv("TAKEDAWN_COOP_SYNC");
+        s_on = SYNC_BUILT && e && *e && *e != '0';
+    }
+    return s_on;
+}
+
+static int ok_va(uint32_t v) { return v >= 0x10000u && v < 0x04000000u; }
+
+static uint32_t title_alloc(uint32_t size)
+{
+    uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, p;
+    PUSH32(g_esp, 0x4E595354u);     /* "TSYN" */
+    PUSH32(g_esp, size);
+    PUSH32(g_esp, 0);
+    BO3_SUB(sub_001D2879, sub_001D2B99, sub_001D2C39)();
+    p = g_eax;
+    g_eax = a; g_ecx = c; g_edx = d; g_esp = sp;
+    return p;
+}
+
+static void call_regs(void (*fn)(void), uint32_t eax, uint32_t ecx, uint32_t edi, const uint32_t *args, int n)
+{
+    uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, seh = g_seh_ebp;
+    int k;
+    for (k = n - 1; k >= 0; k--)
+        PUSH32(g_esp, args[k]);
+    PUSH32(g_esp, 0u);
+    g_eax = eax;
+    g_ecx = ecx;
+    g_edi = edi;
+    fn();
+    g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
+}
+
+/* the host's P on the guest: the one network player of the race */
+static uint32_t other_player(void)
+{
+    uint32_t np = MEM32(NPEERS), k;
+    for (k = 0; k < np && k < 8u; k++)
+        if (ok_va(MEM32(PEERS + 4u * k)))
+            return MEM32(PEERS + 4u * k);
+    return 0;
+}
+
+/* bo3_coop_racers, after the title's list: the guest's proxies. On the host
+ * the rivals are the AI cars bo3_coop_racers appends (bo3_coopwt_ai). */
+void bo3_sync_racers(uint32_t world, int host, int rivals)
+{
+    uint32_t c, nnet, k;
+    s_role = 0;
+    s_npx = 0;
+    memset((void *)s_rx_seq, 0, sizeof s_rx_seq);
+    memset((void *)s_rx_done, 0, sizeof s_rx_done);
+    if (!bo3_sync_on())
+        return;
+    if (host) {
+        s_role = 1;
+        xnet_hle_log("[SYNC] host: %d rivals of ours, records to the guest", rivals);
+        return;
+    }
+    s_role = 2;
+    s_host_p = other_player();
+    c = MEM32(world + 0x12B79Cu);                   /* region: not an address (world offsets) */
+    nnet = MEM32(world + 0x12B7C8u);                /* region: not an address (world offsets) */
+    if (!s_host_p || c != MEM32(NPEERS)) {
+        xnet_hle_log("[SYNC] guest: no proxies (the host %08x, racers %u, peers %u)", s_host_p, c, MEM32(NPEERS));
+        return;
+    }
+    for (k = 0; k < (uint32_t)rivals && k < MAXR && c < 6u && nnet < 5u; k++, c++, nnet++) {
+        uint32_t drv = world + 0x13BDC0u + nnet * 0x1AB0u;   /* region: not an address (world offsets) */
+        if (!s_px[k].pp)
+            s_px[k].pp = title_alloc(P_SIZE);
+        if (!s_px[k].pp)
+            break;
+        MEM32(world + 0x12B7A8u + 4u * c) = drv;    /* region: not an address (world offsets) */
+        MEM8(drv + 0x19BCu) = (uint8_t)c;
+        memcpy((void *)XBOX_PTR(s_px[k].pp), (const void *)XBOX_PTR(s_host_p), P_SIZE);
+        MEM8(s_px[k].pp + P_REC) &= 0xFEu;
+        MEM32(s_px[k].pp + 0x5DCu) = 0xFFFFFFFFu;
+        MEM32(s_px[k].pp + 0x3B6Cu) = 0;
+        MEM32(s_px[k].pp + 0x4D70u) = 0;
+        MEM32(s_px[k].pp + 0x4DA4u) = 0;
+        MEM32(s_px[k].pp + 0x6F0u) = drv;
+        MEM32(s_px[k].pp + 0x6F4u) = 0;             /* 0x110780 sets it: the proxy's vehicle */
+        MEM32(PEERS + 4u * c) = s_px[k].pp;         /* 0x572CB8 stays */
+        s_px[k].drv = drv;
+        s_px[k].racer = (int)c;
+        s_npx++;
+    }
+    MEM32(world + 0x12B7C8u) = nnet;                /* region: not an address (world offsets) */
+    MEM32(world + 0x12B79Cu) = c;                   /* region: not an address (world offsets) */
+    xnet_hle_log("[SYNC] guest: %d proxies, racers %d..%d, network drivers %u, bound to the host %08x",
+                 s_npx, s_npx ? s_px[0].racer : -1, s_npx ? s_px[s_npx - 1].racer : -1, nnet, s_host_p);
+}
+
+/* a TKAI version 2 datagram (from the recvfrom hook, any thread) */
+int bo3_sync_take(const void *buf, int len)
+{
+    const uint8_t *b = buf;
+    int n, k;
+    uint32_t seq;
+    if (len < 16)
+        return 1;
+    n = b[5];
+    memcpy(&seq, b + 8, 4);
+    for (k = 0; k < n && 16 + (k + 1) * 52 <= len; k++) {
+        const uint8_t *r = b + 16 + k * 52;
+        int racer = r[0];
+        if (racer < 2 || racer > 5 || (int32_t)(seq - s_rx_seq[racer]) <= 0)
+            continue;
+        memcpy(s_rx[racer], r + 4, REC_LEN);
+        s_rx_seq[racer] = seq;
+    }
+    s_got++;
+    return 1;
+}
+
+/* the 3 control bytes as 0x1185D7 packs a player's (the AI vehicle has the
+ * same fields; the title packs them for player cars only) */
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static void pack_ctl(uint32_t veh, uint32_t out)
+{
+    float thr = MEMF(veh + 0x1414u) * MEMF(0x003B2144u), brk = MEMF(veh + 0x1404u) * MEMF(0x003B1A28u);
+    float str = MEMF(veh + 0x1408u) * MEMF(0x003B1A2Cu);
+    MEM8(out) = (uint8_t)(((int)clampf(thr, 0.f, 31.f) & 0x1F) | (((int)clampf(brk, 0.f, 7.f) & 7) << 5));
+    MEM8(out + 1u) = (uint8_t)(int8_t)(int)clampf(str, -127.f, 127.f);
+    MEM8(out + 2u) = (uint8_t)(MEM8(veh + 0x13FCu) ? 8u : 0u);
+}
+
+static void host_send(void)
+{
+    static uint32_t seq;
+    uint8_t d[16 + MAXR * 52];
+    uint32_t nr = MEM32(NRACERS), i, rec, st, ctl;
+    uint16_t stamp;
+    int n = 0;
+    if (!s_scratch && !(s_scratch = title_alloc(0x100u)))
+        return;
+    rec = s_scratch; st = s_scratch + 0x40u; ctl = s_scratch + 0x80u;
+    stamp = (uint16_t)((MEM32(FRAME) == 0xFFFFu ? 0u : MEM32(FRAME)) - MEM32(RACE_T0));
+    memset(d, 0, sizeof d);
+    memcpy(d, "TKAI", 4);
+    d[4] = 2;
+    seq++;
+    memcpy(d + 8, &seq, 4);
+    memcpy(d + 12, &stamp, 2);
+    for (i = 2; i < nr && i < 6u && n < MAXR; i++) {
+        uint32_t drv = MEM32(RACERS + 4u * i), veh, args[6];
+        if (!ok_va(drv) || MEM32(drv + 0x1920u) != 1u || !ok_va(veh = MEM32(drv + 0x2440u)))
+            continue;
+        memset((void *)XBOX_PTR(s_scratch), 0, 0xC0u);
+        pack_ctl(veh, ctl);
+        /* the state block as 0x102400 fills it for the player's car */
+        MEM32(st + 0x00u) = i;
+        MEMF(st + 0x04u) = MEMF(drv + 0x16C4u) * MEMF(0x003B19E4u);
+        MEM8(st + 0x08u) = MEM8(drv + 0x1172u) ? 1u : MEM8(drv + 0x1171u) ? 2u : 0u;
+        MEM32(st + 0x10u) = MEM32(veh + 0x1524u);
+        MEM8(st + 0x14u) = MEM8(veh + 0x210u);
+        MEM8(st + 0x15u) = MEM8(veh + 0x1528u);
+        MEM8(st + 0x16u) = MEM8(veh + 0x1446u);
+        args[0] = rec; args[1] = veh + 0xB0u; args[2] = veh + 0xD0u; args[3] = ctl; args[4] = st; args[5] = stamp;
+        call_regs(sub_00103CB0, drv + 0x10u, 0, 0, args, 6);
+        d[16 + n * 52] = (uint8_t)i;
+        memcpy(d + 16 + n * 52 + 4, (const void *)XBOX_PTR(rec), REC_LEN);
+        n++;
+    }
+    d[5] = (uint8_t)n;
+    if (n && bo3_link_send(d, 16 + n * 52))
+        s_sent++;
+}
+
+static void guest_apply(void)
+{
+    int k;
+    uint16_t stamp = (uint16_t)((MEM32(FRAME) == 0xFFFFu ? 0u : MEM32(FRAME)) - MEM32(RACE_T0));
+    for (k = 0; k < s_npx; k++) {
+        int r = s_px[k].racer;
+        uint32_t pp = s_px[k].pp, seq = s_rx_seq[r];
+        if (MEM32(PEERS + 4u * (uint32_t)r) != pp)
+            continue;                               /* the race is over */
+        if (MEM32(s_px[k].drv + 0x1A98u) != s_host_p)
+            MEM32(s_px[k].drv + 0x1A98u) = s_host_p;
+        if (!seq || seq == s_rx_done[r])
+            continue;
+        s_rx_done[r] = seq;
+        memcpy((void *)XBOX_PTR(pp + P_REC), s_rx[r], REC_LEN);
+        MEM8(pp + P_REC) |= 1u;
+        call_regs(sub_00100F10, stamp, pp, 0, NULL, 0);
+        s_applied++;
+    }
+}
+
+void bo3_sync_flip(void)
+{
+    static unsigned long long next, next_log;
+    unsigned long long now;
+    struct timespec ts;
+    if (s_role == 0 || !g_xbox_mem_offset)
+        return;
+    if (s_role == 2 && s_npx)
+        guest_apply();
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    now = (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
+    if (s_role == 1 && MEM32(P1_PHASE) >= 1u && MEM32(P1_PHASE) <= 3u && now >= next) {
+        next = now + SEND_MS;
+        host_send();
+    }
+    if (now >= next_log) {
+        next_log = now + 5000;
+        if (s_sent || s_got || s_applied) {
+            int k;
+            char line[300];
+            int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld",
+                             s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied);
+            for (k = 0; k < s_npx && o < (int)sizeof line - 60; k++) {
+                uint32_t veh = MEM32(s_px[k].pp + 0x6F4u), m = ok_va(veh) ? MEM32(veh + 0x204u) : 0;
+                if (ok_va(m))
+                    o += snprintf(line + o, sizeof line - (size_t)o, "; racer %d at %.0f %.0f %.0f%s%s", s_px[k].racer,
+                                  (double)MEMF(m + 0x30u), (double)MEMF(m + 0x34u), (double)MEMF(m + 0x38u),
+                                  MEM8(s_px[k].drv + 0x1AA0u) ? " near" : "", MEM8(veh + 0x210u) ? " crashed" : "");
+            }
+            xnet_hle_log("%s", line);
+        }
+    }
+}
