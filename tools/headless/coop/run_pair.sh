@@ -27,7 +27,9 @@ report() {
 }
 LOBBY_BIN=${LOBBY_BIN:-$(cd "$HERE/../../.." && pwd)/build/lobby/takedawn-lobby}
 [ -x "$LOBBY_BIN" ] || { echo "no $LOBBY_BIN: cmake -S tools/lobby -B build/lobby -G Ninja && cmake --build build/lobby"; exit 2; }
-"$LOBBY_BIN" --port "${LOBBY_PORT:-31810}" --bind 127.0.0.1 --public 127.0.0.1 > "$S/lobby.log" 2>&1 & LP=$!
+# the copies race at a few frames a second: the race is held an hour (the
+# server's 12 min ran out in a 1-lap co-op event with its post-race)
+TAKEDAWN_LOBBY_RACE_HOLD_SECS=${RACE_HOLD:-3600} "$LOBBY_BIN" --port "${LOBBY_PORT:-31810}" --bind 127.0.0.1 --public 127.0.0.1 > "$S/lobby.log" 2>&1 & LP=$!
 sleep 1
 kill -0 "$LP" 2>/dev/null || { echo "the local lobby did not start:"; cat "$S/lobby.log"; exit 2; }
 trap 'killall_copies; kill $LP 2>/dev/null' EXIT

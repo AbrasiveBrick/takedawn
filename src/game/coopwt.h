@@ -45,8 +45,9 @@ int  bo3_coopwt_host_frame(uint32_t scr, int players, int idle);
 /* the picker's rows: the vote's track numbers of the events on offer (open
  * on both careers, those without gold first, one per track); how many */
 int  bo3_coopwt_pool(uint8_t *tracks, int cap);
-/* the vote's winner: the event of that track is picked (PICK) */
-void bo3_coopwt_voted(int track);
+/* the vote's winner: the event of that track is picked (PICK), and the
+ * lobby's mode set to the event's (scr the lobby screen) */
+void bo3_coopwt_voted(uint32_t scr, int track);
 /* the host's start waits for the guest to have the event */
 int  bo3_coopwt_holds_start(void);
 /* every flip (online.c): resends, the race's start and finish, the medal */
@@ -55,5 +56,11 @@ void bo3_coopwt_flip(void);
 int  bo3_coopwt_ai(void);
 /* the copy left the game: co-op ends */
 void bo3_coopwt_end(const char *why);
+/* the co-op race's event, once picked and both are co-op: its id, type
+ * (COOP_RACE / COOP_ROADRAGE) and its stage's text key; 0 when none */
+int  bo3_coopwt_career(int *event, int *type, uint64_t *stage_key);
+/* the stage's record (0x3E0 bytes) in the disc's Data/stagehed.bin by its
+ * text key; 1 when found */
+int  bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap);
 
 #endif

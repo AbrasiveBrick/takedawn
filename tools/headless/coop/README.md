@@ -50,14 +50,20 @@ A stage (0x20 bytes, at +0C, +10 of them): track key (8; the same key the
 online create request takes, e.g. EA5D4000:C4BD58C9), a text key (8), the
 stage number, **the mode**, a flag (direction?), 0.
 
-| type | records | stages | stage mode | reading |
-|---|---|---|---|---|
-| 1 | 18 | 1 | 0 | Race (event 0, Silver Lake's first, is "NOUVELLE COURSE") |
-| 6 | 7 | 1 | 1 | Road Rage |
-| 8 | 15 | 1 | 0 | Face-Off (a reward key: the car won) |
-| 2 | 9 | 2-4 | 0 | Grand Prix |
-| 7 | 17 | 1 | 3 | Burning Lap |
-| 9 | 18 | 1 | 4 | Eliminator / specials (16 of them in the 6th group) |
+| type | stage mode (career) | reading |
+|---|---|---|
+| 1 | 0 | Race |
+| 8 | 0 | Face-Off (a reward key: the car won) |
+| 2 | 0 | Grand Prix (2-4 stages) |
+| 7 | 3 | **Road Rage** (takedown targets in stagehed.bin) |
+| 9 | 4 | timed events (time targets in stagehed.bin) |
+| 6 | 1 | not Road Rage (an earlier reading of this table was wrong) |
+
+Medal targets: Data/stagehed.bin, records of 0x3E0 bytes from 0x278, the
+stage's text key (the stage's words 2-3) at +0x398, then three floats at
++0x3A0: gold, silver, bronze (Road Rage takedowns, e.g. 5 / 3 / 1 up to
+24 / 16 / 8; timed events seconds, gold the smallest). The title's end of a
+career Road Rage (PAL sub_00024510) compares the count with them.
 
 Crash events are not in this table (the junction list is elsewhere). The
 type names are a reading of the counts and modes: still to confirm on the
@@ -118,3 +124,327 @@ copies: "S4 medal: event 0 had -1, asked 2, now 2", then the online
 autosave ("Profile 1: replaced") and back to the lobby (stay together).
 Booting the host's save again offline (peek.sh): "S4 peek: event 0 medal 2".
 The region page counts golds only (0/55 still, a silver).
+
+## SR7: the career's mode object online (2026-12-04)
+
+Question: what does the online race's mode object do that keeps two copies
+linked, and can a career race (its own mode object, HUD, rules) run online
+with those duties kept? **Answer: yes, for both Race and Road Rage**, with the
+duties below forwarded to the online object. Switch: `TAKEDAWN_COOP_SR7`
+(src/game/coopsr7.c; PAL, off by default, not in release builds).
+
+    S1_ENV=TAKEDAWN_COOP_SR7=log  RACE_SECS=200 tools/headless/coop/run_pair.sh sr7log
+    S1_ENV=TAKEDAWN_COOP_SR7=race RACE_SECS=200 tools/headless/coop/run_pair.sh sr7race
+    S1_ENV=TAKEDAWN_COOP_SR7=rr   RACE_SECS=200 tools/headless/coop/run_pair.sh sr7rr
+
+How it watches and probes: at the racers' setup (bo3_coop_racers, inside
+sub_00017570) the object at stage + 0x1B8 gets a vtable of our own (65
+entries at 0xFE7F4000.., resolved by recomp_lookup_manual). Each entry calls
+the original method(s) with the same stack arguments and logs every
+(slot, caller) once with its result, and counts per 2 s. `log` keeps the
+online object (pure watch); `race` / `rr` put the career object (Race
+0x4D4E60 vt 0x3AA450, Road Rage 0x4D4F48 vt 0x3A9A98) at stage + 0x1B8 and
+keep the online object (0x4D5234 vt 0x3A9F50) beside it, per slot policy
+(`TAKEDAWN_COOP_SR7_POL`, `TAKEDAWN_COOP_SR7_NET`, see coopsr7.h). No regen
+needed (no new wrapper of a title function).
+
+### The online object, method by method (PAL; vtable diff + log run)
+
+The three vtables share the base class: 65 slots, same stack arguments.
+Online-only behaviour, and what the log run saw it do during a race:
+
+| slot | online | career Race / RR | called from, in an online race |
+|---|---|---|---|
+| +0x04 init | 0x29A20: state +0x60 = 1, 0x4D56B0 = 2, clears +0x44/+0x5C/+0x5D | 0x271C0 / 0x25450 | 0x17841, once, at setup |
+| +0x08 update | 0x29A70: every frame `sub_000FD1E0(0x572C90, 0)` (the session tick: peers, sync clock, the callbacks below), then the state machine at +0x60: 1 load sync (0x2A1B0), 2 → 3 host / 4 guest, 3 host sends the start time to each peer (0x2A2D0: peer +0xBE0.., flag +0xBD0), 4 guest waits for it (0x2A590), 5 waits for the shared clock 0x5A3A28 to reach +0x58 then 0x72620 (the countdown), 6 racing, 7/8 finish (0x2A720, 0x2A870: results 0x62170) | 0x248D0 / 0x25460 (their own flow at +0x40) | 0x1AD51, every frame |
+| +0x1C go | 0x29BE0: 0x29D20 (0xFD760, 0x1B4560, 0x1B5DC0), state 6 | 0x25D80 | 0x66D4A once at the start (online); 0x24C4B in the career's update (probe) |
+| +0x70 session tick | 0x2A190: `sub_000FD1E0(0x572C90, 1)` | 0x20DE0 (nothing) | 0x16AB9, every loading frame (~245) |
+| +0x80 / +0xC4 / +0xC8 | session callbacks (0xFD0C0, 0xFE700, 0xFE680 call them through [0x4D5690] + 0x1B8); +0xC8 = the "go on" byte +0x5D (stay.h) | 0x24FB0 (nothing) | **never during the race**: the results only |
+| +0x90 class | 0x156A0: 7 | Race 0x24FA0: 0, RR 0x17860: 3 | 0x173F6 (130k), 0x10D57F, 0x11C60F, 0x194400, 0x14CCFE, ... |
+| +0x94 class | 0x24FA0: 0 | 0x156C0: 6 | net/net-car code 0x10155A, 0x10177D, 0x10247E (switch on 0..5: 6 falls out), 0x10D13F.., 0x11C61E.., 0x114D88..; also 0x17405 (stage), 0x19440F, 0x57942 |
+| +0x28..+0x40, +0x3C | 3, 4, 1, 0x10, 0, 3, -1 | Race 1, 2, 1, .., 0, 3, 1 / RR 7, 1, 3, .., 1, 0, 2 | HUD/flow queries (0x1AC67, 0x18EB59, 0x18C2AA, 0x195xxx..0x19Axxx) |
+| +0x0C, +0x48..+0x64, +0xD8..+0xE4 | rumble at the finish, takedown / crash scoring for the online scores | career scoring | car events, a few times a race |
+
+So the link rests on: (1) init; (2) the update every frame (the session tick
+and the start handshake); (3) the session tick +0x70 while loading; (4) the
+class queries: the network and network-car code (0x101xxx..0x11Cxxx) asks
++0x90 / +0x94 and does nothing for a career class (+0x94 = 6). The earlier RR
+spike lost the link because the career object answered all four (no update of
+the online object, no session tick, +0x94 = 6 to the net code).
+
+### Probe: career object at stage + 0x1B8, the online object beside it
+
+Default policy (coopsr7.c default_policy): init, update, restart, go: both
+(career first, career's result); +0x70, +0x80, +0xC8: online only; +0xCC,
++0xD8, +0xDC: both; class queries +0x24..+0x40, +0x90, +0x94: the online
+answer for callers in 0xFC000..0x120000 (the net code), the career's for all
+others; everything else career only.
+
+| run | mode | link (3:20 of race) | other car on each copy | HUD |
+|---|---|---|---|---|
+| sr7log | online (watch only) | up, link 3, 15-18 sends / 2 s | moves (path ~3400 / 4000 u) | online |
+| sr7race | career Race 0x4D4E60 | up all along, no loss, no "interrupted" | moves on both (path ~4200 / 3200 u) | race HUD (POS n/2, SCORE, TOUR; looks the same as online) |
+| sr7rr | career Road Rage 0x4D4F48 | up all along, no loss | moves on both (path ~3900 / 3400 u) | **career Road Rage**: the ROAD RAGE intro, TAKEDOWNS counter, crash cam |
+
+Runs: build/coop-runs/sr7log, sr7race, sr7rr (logs: run?/log.txt, `[SR7]`);
+videos ~/Videos/takedawn-coop-tests/sr7{log,race,rr}-{host,guest}.mp4.
+
+Found on the way / still open:
+- **The start is not shared.** The career's update calls go (+0x1C, from
+  0x24C4B) on its first frame: the online object jumps 1 -> 6 and skips its
+  start handshake (states 2-5), there is no countdown, and each copy starts
+  when its own load ends (~3 s apart here, 1.7 s for the online race, both
+  sampled every 2 s). Next step: hold the career's go until the online object
+  has passed state 5 (or run the online countdown, 0x72620, and give the
+  career its go then).
+- The end is untested: the race was cut at 200 s. The finish, the results
+  and the "go on" message (+0xC8, only after the race) still need a run to
+  the end; both updates run the finish today (online states 7/8 also call
+  the results, 0x62170).
+- The net range for the class queries is a reading of the callers, not of
+  every one: 0x173F6 / 0x17405 (stage, career answer) and 0x194400 / 0x57942
+  (career answer) were fine in these runs.
+- The guest's video covers the race only (record.py starts with the driver's
+  first burst).
+
+## SR2 (receive path), static reading (2026-12-04)
+
+How the title carries the other player's car (PAL, from the generated code;
+a decoder run against the cars step lines is still to do):
+
+- **Send**: the session's peer loop (0xFCCF0) calls 0x102400(P) for each
+  peer P: when P+0x5D4 and not P+0x5D5 and [0x5A3A70] != -1, it takes ONE
+  car, the local player's, [0x64B69C + 0x30 * [0x73BE9C]] (its matrix at
+  car + 0xB0), and builds the record with 0x103CB0 (eax the matrix, [ebp+8]
+  the record). The mode's +0x94 == 3 sends nothing. So the title's car
+  packet carries one car: the host's AI need the builder called on each AI
+  car and our own carriage (SR1 / SR6), or phantom peers (option C).
+- **Receive**: 0x100F10 (ecx = P, eax = the sequence) checks the sequence
+  against P+0x5E0 (the frame offset) and keeps the record at P+0x938 (byte 0
+  bit 0: a new one); 0x101610 (esi = P) applies it to P+0x6F0, the remote
+  car's controller: decoder 0x104310 (eax = controller + 0x19C0, the
+  matrix; then + 0x1A00, + 0x1A10, + 0x1A20 the flags, a local, the
+  sequence). 16-bit sequence with wrap (0x5555 / 0xAAAA); a gap over 4 sets
+  [0x4D5688]. Then the mode's +0x94: class 0 (online) puts the speed (int x
+  [0x3B19CC]) at controller + 0x16C4; class 6 (career) does nothing (part of
+  why SR7's first swap lost the other car).
+- **The record** (48 bytes at P+0x938): +0x00 flags (bit 0 full state);
+  +0x10..0x12 the orientation in three bytes (0x103330 makes the matrix;
+  0x103000 packs it); +0x13 a byte; +0x14 / 0x16 / 0x18 the position, u16
+  each over the world's bounds ([0x753070] .. [0x753080], widened by
+  [0x40A530]) times [0x384508]; +0x1A .. 0x1E the velocity and +0x20 .. 0x24
+  the angular velocity, 8.7 fixed each (low byte x [0x3B1E60] + high & 0x7F,
+  the high bit the sign); +0x26 a u16; +0x2C, +0x2D flag bits (boost, brake,
+  lights: the controller's +0x14 .. +0x1A bytes, +0x24, +0x28, +0x2C);
+  +0x2E, +0x2F bytes.
+- 0x1034B0 (from 0x1042B0) and 0x1039C0 (from 0x101850) are a second
+  encoder / decoder pair (another message type, to read); 0x101480 (from
+  0x101AF0) is a second receive handler with the same decoder.
+
+## SR4 / SR5 (crash, takedown), static reading (2026-12-05)
+
+PAL, read from the generated code and default.xbe; nothing run yet. W (the
+world) = 0x60ED10.
+
+### Who is who
+
+| object | address (PAL) | vtable | notes |
+|---|---|---|---|
+| player cars (2) | 0x6681A0 + i*0x4AD0 | 0x3B1560 | update 0x117BD0 |
+| AI cars (5) | 0x671740 + i*0x1580 | 0x3B14D0 | update 0x104DF0 |
+| network cars (5) | 0x6782C0 + i*0x1560 | 0x3B1520 | update 0x10F6A0; car+0x1550 = its network racer |
+| traffic (64) | 0x67EDA0 + i*0x2430 | 0x3B1548 | +0x242B owner peer (traffic is owned and streamed, 22-byte records) |
+| player racers (2) | 0x73A4E0 + i*0x27E0 | 0x3B14F8 | |
+| AI racers (5) | 0x73F4A0 + i*0x2470 | 0x3B1494 | |
+| network racers (5) | 0x74AAD0 + i*0x1AB0 | 0x3B1470 | = P+0x6F0 of the peer |
+
+Car: +0x13F4 its racer R, +0x204 its matrix, +0x210 crashed (byte), +0x218
+crash type, +0x1524 crash state (0..4), +0x211 "touched a car". Racer R:
++0x19BC racer index (table 0x73A4B8, count 0x73A4AC; cars 0x64B69C + 0x30*i),
++0x1920 kind (0 local human, 1 AI, 2 network), +0x18FA crashing, +0x10D0 the
+score object S (S+0xC8 = R, S+0xC the race clock). Constructors: 0x1A9C30 /
+0x1A9CF0.
+
+### SR4: crash
+
+- **Crash entry: 0x10DFD0(0x64AFF8, car, viewerIdx)**, esi = crash info,
+  edi = collision pair (0 none) -> **0x10E050**: returns if car+0x210; calls
+  the mode's **+0x48(car, info)** (online 0x29E40 / Race 0x27310 ->
+  Score::OnCrash 0x197A50 on the victim's S); then **car vt+8(idx, info)**
+  (Crash: 0x11FFC0, player 0x119190: +0x218 type, +0x210 set); then the crash
+  camera / effects (manager 0x64AFF8, slot idx*0x3C + 0x110) when the viewer
+  owns the car, else event 0x13 to the viewer's HUD 0x4CFE40 + idx*0xC50.
+  Per-frame crash cam: 0x10E880 from the racer update 0x18DA90 (skipped for
+  kind 2).
+- Callers (who decides a crash): car vs world 0x11B250 (from car vt+0x10
+  0x11C1B0 / 0x11C7F0; **never for a kind-2 racer**: a network car does not
+  crash from its own physics on this copy); crashed car hits a car 0x113CC0
+  (secondary / aftertouch crash); car vs car 0x112550; 0x1131D0, 0x1182F0,
+  0x17C470 (track triggers), 0x25320 / 0x26150 (modes); and the network:
+- **Online, a crash is state, not a message.** The 48-byte record (SR2)
+  carries the sender car's +0x210 in rec+0x2C bit 2 and +0x1524 in bits 0-1
+  (builder 0x103CB0 from 0x102400's block: E+0x10 = car+0x1524, E+0x14 =
+  +0x210, E+0x15 = +0x1528, E+0x16 = +0x1446). Receive 0x101610 copies them
+  to the network racer: +0x1A24 crashed, +0x1A28 state, +0x1A25/+0x1A26.
+  The network car's update **0x10F6A0** then, on a new record (+0x1A94):
+  remote crashed and our copy not -> **0x10E050 on the network car** (the
+  title's own crash, info 0, own index), then follows the stream (0x10F430
+  while crashed, 0x10F530 driving); remote no longer crashed and ours is ->
+  car vt+0xC (reset) and 0x115070(0x64B620, idx) (respawn, mode +0x4C/+0x50).
+- Flags broadcast to every peer (P = peer, list at session 0x572C90 +8,
+  count +0x28), sent once in the next record: P+0x4D99 "my car was reset"
+  (0x117A50 from the player car's vt+0x20 0x11A0C0; receiver: remote car
+  vt+0x20(0)); P+0x4D9A (0x17C3F0) -> receiver **crashes its own car**;
+  P+0x4D9B (0x17C430) -> receiver gets boost; P+0x4D9C a byte (0x10C8E0).
+  0x4D9A/0x4D9B come from track triggers (0x17C470).
+
+So for a host AI shown on the guest as a network car, the crash needs no
+message of ours: the host's AI car has the same +0x210 / +0x1524, the record
+built from it (SR6) carries them, and the guest's 0x10F6A0 runs the title's
+crash and respawn. To check: an AI respawn does not raise 0x4D99 (AI car
+vt+0x20 is 0x120B60, not 0x11A0C0); 0x10F6A0 resets on the falling crashed
+flag anyway.
+
+### SR5: takedown
+
+The chain, on each copy, for any two racers:
+
+1. **Contact**: car vs car 0x112030 -> 0x112550 -> the mode's **+0x64(type,
+   a, b, f)**: 1 rub (both S: 0x197CE0), 3/5 slam (0x197EE0), 4/6 side/shunt
+   (0x198020). Car vs world after a contact (car+0x211) 0x11B250 -> +0x64(2,
+   attacker, victim) -> **0x1981A0**: victim R+0x16BC = attacker, +0x16C0 =
+   time; attacker R+0x16B0 = victim. Online 0x2A080, Race 0x275F0 (RR wraps
+   it) do the same calls.
+2. **Victim crashes** -> 0x10E050 -> +0x48 -> 0x197A50 -> **0x197730**: for
+   each racer i with a recent contact (victim S+0x528[i] > 0.5 s "Minimum
+   Collide Time", or the slam aggressor S+0x5EC / R+0x1684) within 25600
+   (squared) units, not finished (+0x134C != 3), not crashing: on the
+   attacker's S, +0x4D8[victim] = now, +0x4F0[victim] = 0, +0x4F6 = slam;
+   an aftertouch crash (info+0xC, local human, car+0x4AC5) sets +0x4F0 = 1.
+3. **Credit**: every racer's S each frame (Race 0x248D0 loops all of
+   0x73A4B8 -> 0x1938F0) -> **0x197340**: pending entry older than 1.0 s
+   ("Race Car Clear Wait Time" 0x3F7730) or +0x4F0 -> **0x199160
+   Score::Takedown(esi attacker S, edi victim R)**: returns 0 if victim
+   +0x15D6 (already taken down: no double credit); sets +0x15D6, +0x15DC =
+   attacker; attacker S+0x68 count +1, +0x500 time, +0x4D4 victim; award /
+   banner 0x1997D0; the mode's **+0x5C(victim, attacker)** (online 0x29F40,
+   Race 0x274E0: boost level +0x11CC up to 3; Road Rage 0x25F30 -> 0x261C0:
+   attacker +0x113C count, **only for victim kind 1 and attacker kind 0**);
+   revenge flags +0x5B9 / +0x1689.
+4. **Across copies** (only between a local human, kind 0, and a network
+   racer, kind 2): per peer, P+0x4D8D[i] "racer i did it to me" and
+   P+0x4D93[i] "I did it to racer i", bit 0 takedown (0x1906D0 / 0x190700
+   from 0x197340), 1 and 2 slams (0x190630 / 0x190680), 3 (0x1905D0 /
+   0x190600), 4 contact (0x190570 / 0x1905A0 from 0x1981A0). The record
+   carries ONE event: rec+0x2D = type<<3 | racer index (3 bits) | 0x40 "I
+   did it" (0x104600; only for the destination peer's own racer index);
+   cleared after the send (0x102B20). Receive 0x104310 -> **0x102B70**:
+   type 0 -> 0x199160 (the same Score::Takedown), 1/2 -> 0x197980, 3 ->
+   0x1979D0, 4 -> 0x197A20 (last hit by), attacker/victim from the 0x40 bit,
+   the index read in the receiver's own 0x73A4B8.
+
+### What this means for host-owned AI
+
+- Crash: carried by the record (above). No CRASH message of ours.
+- Guest takes down an AI: on the guest the proxy (kind 2) gets the guest's
+  contact locally (car vs car runs for network cars), its crash comes from the
+  host's record (0x10F6A0 -> 0x10E050 -> 0x197730), so 0x197340 credits the
+  guest on the guest's copy with the title's code (count, boost, banner). The
+  host learns it from the title's event: bit 0 of P+0x4D93[aiIdx], which
+  0x104600 only encodes in a record sent to a peer whose racer is aiIdx: one
+  phantom peer per AI (option C), or our carriage of that event byte to the
+  host's 0x102B70.
+- AI takes down the guest: the guest's own crash, credited to the proxy on
+  the guest (0x199160), event bit 0 in P+0x4D8D[aiIdx] -> host, same route.
+- Host vs AI: all on the host, as single-player.
+- Road Rage: the guest's takedowns of a proxy do not count (0x25F30 wants
+  victim kind 1); the proxies need to answer kind 1 there, or RR's check
+  sees the AI's real kind.
+- Racer indexes must be the same on both copies (the record carries an index
+  into each copy's own 0x73A4B8).
+
+### How to run the spikes (proposal, for the two-copy thread)
+
+SR4, step 1 (today's build, 2 humans): host car into a wall (or
+0x10DFD0(0x64AFF8, 0x6681A0, idx) from a test hook at s seconds). Log on the
+guest: 0x101610's +0x1A24 / +0x1A28 per record, 0x10F6A0's calls to
+0x10E050 and to vt+0xC, and the network car's +0x210; on the host the time of
+the crash. Pass: the guest's network car enters the title's crash (0x10E050)
+within 200 ms and resets when the host respawns.
+SR4, step 2 (after SR6): the same with an AI: TAKEDAWN_COOP_TEST_CRASH=k@s
+calls 0x10DFD0 on AI car k on the host; its record (0x103CB0 on the AI car,
+SR6) fed through 0x101610 to the proxy. Same log and pass, plus the proxy's
+respawn when the AI's +0x210 drops (check the 0x4D99 question above).
+
+SR5, step 1 (2 humans): log 0x1981A0, 0x197730, 0x199160 (attacker, victim,
+return), 0x1906D0 / 0x190700 and 0x102B70's type on both copies while one
+human rams the other into a wall. Pass: one takedown on each copy (the
+victim's +0x15D6 stops a second credit), indexes equal on both sides.
+SR5, step 2 (after SR4 step 2): the guest rams AI k into a wall. Pass: the
+guest's copy credits it through 0x199160 (count, boost, banner); the host
+gets type 0 through 0x102B70 for AI k (phantom peer or our carriage of rec
++0x2D) and its 0x199160 returns 1 once. Then the reverse (AI k takes the
+guest down).
+
+## The career base: start, finish, post-race (2026-12-04)
+
+Built on SR7 (coopsr7.c):
+
+- **Start**: career races are rolling starts (the career object's +0xB8 is
+  1: the cars are let go moving, no countdown; its update needs that answer
+  to reach its racing state). The career's update is held while the online
+  object's update alone runs its start handshake (1 load sync, 3 the host
+  sends the start time / 4 the guest gets it, 5 the shared clock 0x5A3A28
+  reaching the start time at online + 0x58); then the career's update runs
+  and its go (+0x1C, from 0x24C4B) moves both on. A second go is dropped.
+  sr7sync1: released 135 ms apart (wall clock), the online race 1.7 s.
+- **Finish**: racing (online state 6), the online object's update is only
+  its session tick, sub_000FD1E0(0x572C90, 0): the career runs the finish,
+  its results (0x62170, the medal pending through 0x1E0E0) and its results
+  screen (flow 0x210).
+- **Post-race**: when flow 0x210 ends (event 5), the stage's mode is the
+  online object again instead of the career's post-race menu (flow 0x240,
+  single player's Continue / Retry, handler 0x6BAD0, which takes no input
+  online). The online object's update sees every local car finished and
+  goes as an online race does: its results page (0x178), states 7 and 8, the
+  host's go-on word (+0xC8, +0x5D), the load (0x18), the autosave (0x4D8),
+  sign-in, stay together. sr7fin4: both copies to the host's lobby, both
+  saves written. A flow-state trace (each state object's one-entry vtable
+  swapped for a logging one) shows the events.
+
+## Phase 1: World Tour co-op events on the career base (gate passed 2026-12-05)
+
+- A co-op race (coopwt.c's pick on both copies) runs the event's own career
+  mode: Race (type 1) 0x4D4E60, Road Rage (type 7) 0x4D4F48; two humans, no
+  AI. The game stays an online Single Race (no online Road Rage).
+- The event's career context: [0x463F28] = its record in the career tree
+  ([0x4D2308]: regions +4 / +8, locations 0x18 bytes with records at +0x10
+  / +0x14, records 0x40 bytes; matched by the stage's text key at record
+  +0x34 -> stage + 8, as the World Tour event page 0x66DF0 does; the tree is
+  in contiguous memory, 0x801C4800); [0x735834] = the stage's stagehed.bin
+  record (the Road Rage targets at +0x3A0), copied into the title's heap;
+  both put back at the post-race.
+- After a medal opens events, a HELLO with the new bitmap
+  (bo3_coop_reopen), so the host's next pick sees both careers as they are.
+- Tests: TAKEDAWN_COOP_LAPS=n (the race's laps, 0x4D4E54), TAKEDAWN_COOP_PEEK
+  (peek.sh: the stored medals, offline), coop_guest.sh EVENTS=n,
+  guarded_run.sh (status lines, abort on a lobby other than 127.0.0.1), the
+  test lobby's TAKEDAWN_LOBBY_RACE_HOLD_SECS (the headless races are slow:
+  the server's 12 min ran out in p1gate4).
+
+Gate run p1gate5 (`HARD=5400 SCENE_TIMEOUT=1200 EVENTS=3
+HOST_SH=coop_host.sh GUEST_SH=coop_guest.sh RACE_SECS=0 AFTER_RESULT=1
+guarded_run.sh p1gate5 TAKEDAWN_COOP_LAPS=1`):
+
+| race | event | host / guest | team medal |
+|---|---|---|---|
+| 1 | 0 Race (record 0x801C48D8) | 1st 128.1 s / 2nd 126.3 s | gold |
+| 2 | 2 Road Rage (0x801C4958, targets 5/3/1) | 1st / 2nd, 0 takedowns | none |
+| 3 | 2 Road Rage | 1st / 2nd, 0 takedowns | none |
+
+Stay together between each (a 4th race had started when the driver
+stopped); the link up all along, both cars moving on both copies. peek.sh on
+both saves: event 0 medal 3, event 2 medal 0 (played), both -1 before.
+Road Rage gives no takedowns without rivals: its medals wait for the AI
+(phase 2 on). Open: the Road Rage ended at the lap's end (the career's
+Road Rage end rules with laps to check).

@@ -378,6 +378,8 @@ void sub_000A9A90(void) { bo3_quickplay_record(sub_000A9A90_gen); }    /* NTSC-U
 #include "../soundtrack.h"
 #endif /* NTSC-U */
 
+#include "../coopsr7.h"
+
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
     /*
@@ -390,6 +392,9 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 
     /* The methods of the custom-music decoder object (no title code is up
      * here: the kernel's thunks are the only other calls above 0xFE000000). */
+    /* spike SR7's vtable (../coopsr7.h; a test switch, PAL) */
+    if (xbox_va >= BO3_SR7_VA_BASE && xbox_va < BO3_SR7_VA_END)
+        return (recomp_func_t)bo3_sr7_lookup(xbox_va);
     if (xbox_va >= BO3_SOUNDTRACK_VA_BASE)
         return bo3_soundtrack_lookup(xbox_va);
     return (recomp_func_t)0;

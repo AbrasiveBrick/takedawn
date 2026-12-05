@@ -276,6 +276,22 @@ void bo3_coop_begin(coop_peer *p, int host, const uint8_t open[COOP_BITMAP],
     queue(p, &h);
 }
 
+int bo3_coop_reopen(coop_peer *p, const uint8_t open[COOP_BITMAP])
+{
+    coop_msg h;
+    if (p->partner != CP_COOP || p->phase != CS_DONE || p->out_live)
+        return 0;
+    if (!memcmp(p->open, open, COOP_BITMAP))
+        return 0;
+    memcpy(p->open, open, COOP_BITMAP);
+    memset(&h, 0, sizeof h);
+    h.type = CM_HELLO;
+    h.version = COOP_VERSION;
+    memcpy(h.open, p->open, COOP_BITMAP);
+    queue(p, &h);
+    return 1;
+}
+
 int bo3_coop_common(const coop_peer *p, const coop_event_info table[], int n, int out[], int cap)
 {
     if (!p->ready || p->partner != CP_COOP)

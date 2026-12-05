@@ -62,6 +62,7 @@ typedef struct {
     uint8_t laps;
     uint64_t track_key;     /* as at the create request's +0xC / +0x20 */
     coop_limits limits;
+    uint64_t stage_key;         /* the stage's text key (stagehed.bin's records, the race table) */
 } coop_event_info;
 
 /* ---- the event list and the medals ---- */
@@ -161,6 +162,10 @@ void bo3_coop_begin(coop_peer *p, int host, const uint8_t open[COOP_BITMAP],
 /* the events both can play (bo3_coop_list on both bitmaps), 0 before ready */
 int  bo3_coop_common(const coop_peer *p, const coop_event_info table[], int n, int out[], int cap);
 /* the host picks an event, from HELLO or DONE: 1 when the PICK went out */
+/* after a race (DONE, nothing waiting for an ACK): when this career's open
+ * events changed (the medal opened some), a HELLO with the new bitmap so the
+ * host's next candidates are both careers' as they are now; 1 when sent */
+int  bo3_coop_reopen(coop_peer *p, const uint8_t open[COOP_BITMAP]);
 int  bo3_coop_pick(coop_peer *p, const coop_event_info *e);
 /* the PICK is through: the host's was acked, the guest has one */
 int  bo3_coop_pick_ready(const coop_peer *p);

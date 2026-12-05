@@ -272,3 +272,21 @@ extern void sub_000CA390_gen(void);
 void sub_000CA390(void) { bo3_stay_line_first(sub_000CA390_gen); }
 void sub_000A9DE0(void) { bo3_quickplay_record(sub_000A9DE0_gen); }    /* NTSC-U sub_000A9A90 */
 #endif
+
+/* Spikes SR4 / SR5 (synced rivals): the crash and takedown functions, counted
+ * and logged under TAKEDAWN_COOP_TRACE (../cooptrace.c). PAL only. */
+extern void bo3_trace_call(int id, void (*gen)(void));
+extern void sub_0010E050_gen(void);
+extern void sub_001981A0_gen(void);
+extern void sub_00197730_gen(void);
+extern void sub_00199160_gen(void);
+extern void sub_00102B70_gen(void);
+extern void sub_00101610_gen(void);
+extern void sub_0010F6A0_gen(void);
+void sub_0010E050(void) { bo3_trace_call(0, sub_0010E050_gen); }   /* region: PAL only */
+void sub_001981A0(void) { bo3_trace_call(1, sub_001981A0_gen); }   /* region: PAL only */
+void sub_00197730(void) { bo3_trace_call(2, sub_00197730_gen); }   /* region: PAL only */
+void sub_00199160(void) { bo3_trace_call(3, sub_00199160_gen); }   /* region: PAL only */
+void sub_00102B70(void) { bo3_trace_call(4, sub_00102B70_gen); }   /* region: PAL only */
+void sub_00101610(void) { bo3_trace_call(5, sub_00101610_gen); }   /* region: PAL only */
+void sub_0010F6A0(void) { bo3_trace_call(6, sub_0010F6A0_gen); }   /* region: PAL only */
