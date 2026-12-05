@@ -240,3 +240,148 @@ a decoder run against the cars step lines is still to do):
 - 0x1034B0 (from 0x1042B0) and 0x1039C0 (from 0x101850) are a second
   encoder / decoder pair (another message type, to read); 0x101480 (from
   0x101AF0) is a second receive handler with the same decoder.
+
+## SR4 / SR5 (crash, takedown), static reading (2026-12-05)
+
+PAL, read from the generated code and default.xbe; nothing run yet. W (the
+world) = 0x60ED10.
+
+### Who is who
+
+| object | address (PAL) | vtable | notes |
+|---|---|---|---|
+| player cars (2) | 0x6681A0 + i*0x4AD0 | 0x3B1560 | update 0x117BD0 |
+| AI cars (5) | 0x671740 + i*0x1580 | 0x3B14D0 | update 0x104DF0 |
+| network cars (5) | 0x6782C0 + i*0x1560 | 0x3B1520 | update 0x10F6A0; car+0x1550 = its network racer |
+| traffic (64) | 0x67EDA0 + i*0x2430 | 0x3B1548 | +0x242B owner peer (traffic is owned and streamed, 22-byte records) |
+| player racers (2) | 0x73A4E0 + i*0x27E0 | 0x3B14F8 | |
+| AI racers (5) | 0x73F4A0 + i*0x2470 | 0x3B1494 | |
+| network racers (5) | 0x74AAD0 + i*0x1AB0 | 0x3B1470 | = P+0x6F0 of the peer |
+
+Car: +0x13F4 its racer R, +0x204 its matrix, +0x210 crashed (byte), +0x218
+crash type, +0x1524 crash state (0..4), +0x211 "touched a car". Racer R:
++0x19BC racer index (table 0x73A4B8, count 0x73A4AC; cars 0x64B69C + 0x30*i),
++0x1920 kind (0 local human, 1 AI, 2 network), +0x18FA crashing, +0x10D0 the
+score object S (S+0xC8 = R, S+0xC the race clock). Constructors: 0x1A9C30 /
+0x1A9CF0.
+
+### SR4: crash
+
+- **Crash entry: 0x10DFD0(0x64AFF8, car, viewerIdx)**, esi = crash info,
+  edi = collision pair (0 none) -> **0x10E050**: returns if car+0x210; calls
+  the mode's **+0x48(car, info)** (online 0x29E40 / Race 0x27310 ->
+  Score::OnCrash 0x197A50 on the victim's S); then **car vt+8(idx, info)**
+  (Crash: 0x11FFC0, player 0x119190: +0x218 type, +0x210 set); then the crash
+  camera / effects (manager 0x64AFF8, slot idx*0x3C + 0x110) when the viewer
+  owns the car, else event 0x13 to the viewer's HUD 0x4CFE40 + idx*0xC50.
+  Per-frame crash cam: 0x10E880 from the racer update 0x18DA90 (skipped for
+  kind 2).
+- Callers (who decides a crash): car vs world 0x11B250 (from car vt+0x10
+  0x11C1B0 / 0x11C7F0; **never for a kind-2 racer**: a network car does not
+  crash from its own physics on this copy); crashed car hits a car 0x113CC0
+  (secondary / aftertouch crash); car vs car 0x112550; 0x1131D0, 0x1182F0,
+  0x17C470 (track triggers), 0x25320 / 0x26150 (modes); and the network:
+- **Online, a crash is state, not a message.** The 48-byte record (SR2)
+  carries the sender car's +0x210 in rec+0x2C bit 2 and +0x1524 in bits 0-1
+  (builder 0x103CB0 from 0x102400's block: E+0x10 = car+0x1524, E+0x14 =
+  +0x210, E+0x15 = +0x1528, E+0x16 = +0x1446). Receive 0x101610 copies them
+  to the network racer: +0x1A24 crashed, +0x1A28 state, +0x1A25/+0x1A26.
+  The network car's update **0x10F6A0** then, on a new record (+0x1A94):
+  remote crashed and our copy not -> **0x10E050 on the network car** (the
+  title's own crash, info 0, own index), then follows the stream (0x10F430
+  while crashed, 0x10F530 driving); remote no longer crashed and ours is ->
+  car vt+0xC (reset) and 0x115070(0x64B620, idx) (respawn, mode +0x4C/+0x50).
+- Flags broadcast to every peer (P = peer, list at session 0x572C90 +8,
+  count +0x28), sent once in the next record: P+0x4D99 "my car was reset"
+  (0x117A50 from the player car's vt+0x20 0x11A0C0; receiver: remote car
+  vt+0x20(0)); P+0x4D9A (0x17C3F0) -> receiver **crashes its own car**;
+  P+0x4D9B (0x17C430) -> receiver gets boost; P+0x4D9C a byte (0x10C8E0).
+  0x4D9A/0x4D9B come from track triggers (0x17C470).
+
+So for a host AI shown on the guest as a network car, the crash needs no
+message of ours: the host's AI car has the same +0x210 / +0x1524, the record
+built from it (SR6) carries them, and the guest's 0x10F6A0 runs the title's
+crash and respawn. To check: an AI respawn does not raise 0x4D99 (AI car
+vt+0x20 is 0x120B60, not 0x11A0C0); 0x10F6A0 resets on the falling crashed
+flag anyway.
+
+### SR5: takedown
+
+The chain, on each copy, for any two racers:
+
+1. **Contact**: car vs car 0x112030 -> 0x112550 -> the mode's **+0x64(type,
+   a, b, f)**: 1 rub (both S: 0x197CE0), 3/5 slam (0x197EE0), 4/6 side/shunt
+   (0x198020). Car vs world after a contact (car+0x211) 0x11B250 -> +0x64(2,
+   attacker, victim) -> **0x1981A0**: victim R+0x16BC = attacker, +0x16C0 =
+   time; attacker R+0x16B0 = victim. Online 0x2A080, Race 0x275F0 (RR wraps
+   it) do the same calls.
+2. **Victim crashes** -> 0x10E050 -> +0x48 -> 0x197A50 -> **0x197730**: for
+   each racer i with a recent contact (victim S+0x528[i] > 0.5 s "Minimum
+   Collide Time", or the slam aggressor S+0x5EC / R+0x1684) within 25600
+   (squared) units, not finished (+0x134C != 3), not crashing: on the
+   attacker's S, +0x4D8[victim] = now, +0x4F0[victim] = 0, +0x4F6 = slam;
+   an aftertouch crash (info+0xC, local human, car+0x4AC5) sets +0x4F0 = 1.
+3. **Credit**: every racer's S each frame (Race 0x248D0 loops all of
+   0x73A4B8 -> 0x1938F0) -> **0x197340**: pending entry older than 1.0 s
+   ("Race Car Clear Wait Time" 0x3F7730) or +0x4F0 -> **0x199160
+   Score::Takedown(esi attacker S, edi victim R)**: returns 0 if victim
+   +0x15D6 (already taken down: no double credit); sets +0x15D6, +0x15DC =
+   attacker; attacker S+0x68 count +1, +0x500 time, +0x4D4 victim; award /
+   banner 0x1997D0; the mode's **+0x5C(victim, attacker)** (online 0x29F40,
+   Race 0x274E0: boost level +0x11CC up to 3; Road Rage 0x25F30 -> 0x261C0:
+   attacker +0x113C count, **only for victim kind 1 and attacker kind 0**);
+   revenge flags +0x5B9 / +0x1689.
+4. **Across copies** (only between a local human, kind 0, and a network
+   racer, kind 2): per peer, P+0x4D8D[i] "racer i did it to me" and
+   P+0x4D93[i] "I did it to racer i", bit 0 takedown (0x1906D0 / 0x190700
+   from 0x197340), 1 and 2 slams (0x190630 / 0x190680), 3 (0x1905D0 /
+   0x190600), 4 contact (0x190570 / 0x1905A0 from 0x1981A0). The record
+   carries ONE event: rec+0x2D = type<<3 | racer index (3 bits) | 0x40 "I
+   did it" (0x104600; only for the destination peer's own racer index);
+   cleared after the send (0x102B20). Receive 0x104310 -> **0x102B70**:
+   type 0 -> 0x199160 (the same Score::Takedown), 1/2 -> 0x197980, 3 ->
+   0x1979D0, 4 -> 0x197A20 (last hit by), attacker/victim from the 0x40 bit,
+   the index read in the receiver's own 0x73A4B8.
+
+### What this means for host-owned AI
+
+- Crash: carried by the record (above). No CRASH message of ours.
+- Guest takes down an AI: on the guest the proxy (kind 2) gets the guest's
+  contact locally (car vs car runs for network cars), its crash comes from the
+  host's record (0x10F6A0 -> 0x10E050 -> 0x197730), so 0x197340 credits the
+  guest on the guest's copy with the title's code (count, boost, banner). The
+  host learns it from the title's event: bit 0 of P+0x4D93[aiIdx], which
+  0x104600 only encodes in a record sent to a peer whose racer is aiIdx: one
+  phantom peer per AI (option C), or our carriage of that event byte to the
+  host's 0x102B70.
+- AI takes down the guest: the guest's own crash, credited to the proxy on
+  the guest (0x199160), event bit 0 in P+0x4D8D[aiIdx] -> host, same route.
+- Host vs AI: all on the host, as single-player.
+- Road Rage: the guest's takedowns of a proxy do not count (0x25F30 wants
+  victim kind 1); the proxies need to answer kind 1 there, or RR's check
+  sees the AI's real kind.
+- Racer indexes must be the same on both copies (the record carries an index
+  into each copy's own 0x73A4B8).
+
+### How to run the spikes (proposal, for the two-copy thread)
+
+SR4, step 1 (today's build, 2 humans): host car into a wall (or
+0x10DFD0(0x64AFF8, 0x6681A0, idx) from a test hook at s seconds). Log on the
+guest: 0x101610's +0x1A24 / +0x1A28 per record, 0x10F6A0's calls to
+0x10E050 and to vt+0xC, and the network car's +0x210; on the host the time of
+the crash. Pass: the guest's network car enters the title's crash (0x10E050)
+within 200 ms and resets when the host respawns.
+SR4, step 2 (after SR6): the same with an AI: TAKEDAWN_COOP_TEST_CRASH=k@s
+calls 0x10DFD0 on AI car k on the host; its record (0x103CB0 on the AI car,
+SR6) fed through 0x101610 to the proxy. Same log and pass, plus the proxy's
+respawn when the AI's +0x210 drops (check the 0x4D99 question above).
+
+SR5, step 1 (2 humans): log 0x1981A0, 0x197730, 0x199160 (attacker, victim,
+return), 0x1906D0 / 0x190700 and 0x102B70's type on both copies while one
+human rams the other into a wall. Pass: one takedown on each copy (the
+victim's +0x15D6 stops a second credit), indexes equal on both sides.
+SR5, step 2 (after SR4 step 2): the guest rams AI k into a wall. Pass: the
+guest's copy credits it through 0x199160 (count, boost, banner); the host
+gets type 0 through 0x102B70 for AI k (phantom peer or our carriage of rec
++0x2D) and its 0x199160 returns 1 once. Then the reverse (AI k takes the
+guest down).
