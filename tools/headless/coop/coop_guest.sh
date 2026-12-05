@@ -30,7 +30,8 @@ hb picker 10 8
 # the start, as a QUICK PLAY host); no START from here (one in the race pauses it).
 # EVENTS=n: n co-op events in a row (stay together brings both back to the
 # lobby and the host picks again); the i-th race, result, medal and save.
-n_of() { grep -ac "$1" "$2" 2>/dev/null || echo 0; }
+# each [COOP] line is in log.txt twice (stderr and the [XNET] copy): the [XNET] ones are counted
+n_of() { grep -a "$1" "$2" 2>/dev/null | grep -avc '^\[COOP\]' || true; }
 for i in $(seq 1 "${EVENTS:-1}"); do
   t=$(date +%s)            # the [COOP] lines are in log.txt only (count() reads events.txt)
   until [ "$(n_of '\[COOP\] racing event' "$D/log.txt")" -ge "$i" ]; do

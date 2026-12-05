@@ -4835,6 +4835,16 @@ int aries_run(const aries_config *cfg)
     s_cfg = *cfg;
     if (!s_cfg.port)
         s_cfg.port = 21810;
+    {
+        /* a test lobby for slow copies (headless two-copy runs race at a few
+         * frames a second): how long a race may take before its players are
+         * no longer waited for */
+        const char *h = getenv("TAKEDAWN_LOBBY_RACE_HOLD_SECS");
+        if (h && atoi(h) > 0) {
+            s_race_hold_secs = atoi(h);
+            logf_("a race is held %d s (TAKEDAWN_LOBBY_RACE_HOLD_SECS)", s_race_hold_secs);
+        }
+    }
     if (s_cfg.crowd_test)
         logf_("--crowd-test: load-tool players (TKCROWD=1) and other players do not see each other's games; "
               "a test lobby only");
