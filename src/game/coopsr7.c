@@ -65,6 +65,8 @@ static volatile long s_send_n, s_send_b, s_recv_n, s_recv_b;
 /* the synchronized start (TAKEDAWN_COOP_SR7_SYNC, on by default in race /
  * rr): the career's update waits for the online start handshake's moment */
 static int s_sync = 1, s_released, s_go_done, s_pol_env;
+/* the host left mid-race (guest, phase 4): the race was ended the title's way */
+static int s_host_gone;
 /* the post-race (TAKEDAWN_COOP_SR7_POST, on by default in race / rr): once the
  * career's results screen (flow 0x210) ends, the stage's mode is the online
  * object again and the title's online post-race runs */
@@ -210,6 +212,7 @@ static uint32_t title_alloc(uint32_t size)
 static void flow_trace_install(void);
 extern int bo3_res_hold(void);          /* phase 4 (coopresult.c) */
 extern void bo3_res_hold_frame(void);
+extern int bo3_res_abandoned(void);
 
 /* ---- the event's career context (co-op): what the career's own rules and
  * medal read. [0x463F28] the current event's record (the World Tour event
@@ -336,7 +339,7 @@ void bo3_sr7_setup(uint32_t stage)
         xnet_hle_log("[SR7] not the online race's mode object: left alone");
         return;
     }
-    s_released = s_go_done = 0;
+    s_released = s_go_done = s_host_gone = 0;
     memset(s_cnt, 0, sizeof s_cnt);
     memset(s_cnt_sec, 0, sizeof s_cnt_sec);
     s_stage = stage;
@@ -411,6 +414,56 @@ static void session_tick(void)
     g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
 }
 
+/* ---- the host left mid-race (guest; coopresult.c's abandon line) ----
+ * Tanguy (2026-12-04): the guest's race is shut down, no medal, by the
+ * title's own code. The online race has that ending: when the host's "go on"
+ * word comes (the session calls the mode's +0xC8, 0x2B220, flag 2: +0x44 =
+ * -1, +0x5D = 1) the online object's racing state (6, 0x29A70) runs 0x2B400
+ * for a racer that is still out there: our human's race ends "out"
+ * (0x18E350(P1, 2): end 2, which 0x615D0 gives no medal) and its results
+ * (0x62170), or nothing more if it had finished; then the race module is
+ * left (0x4D5694 = 0x4D4328, 0x4D56D4 = 6, when 0x4D56D8 is 5) and the flow
+ * goes on by 0x37AAA797:0x94413FA7, as the pause menu's Quit (0x67650
+ * case 0xB). Here the word is the host's leaving: the same +0xC8 call, then
+ * the same 0x2B400 the online object's state 6 would run (in the career
+ * base its update only ticks the session while racing). The career's own
+ * update stays held (bo3_res_hold: its results and medal never run). */
+extern void sub_0002B220(void);     /* online +0xC8: the session's word (ecx this; arg, flags; ret 8) */
+extern void sub_0002B400(void);     /* online state 6: the host's "go on" for a racer still racing (eax this) */
+#define MODULE_NEXT  0x004D5694u
+#define MODULE_STEP  0x004D56D4u
+#define MODULE_STATE 0x004D56D8u
+
+static uint32_t call_title(void (*fn)(void), uint32_t eax, uint32_t ecx, const uint32_t *args, int n)
+{
+    uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, seh = g_seh_ebp, r;
+    int k;
+    for (k = n - 1; k >= 0; k--)
+        PUSH32(g_esp, args[k]);
+    PUSH32(g_esp, 0u);
+    g_eax = eax;
+    g_ecx = ecx;
+    fn();
+    r = g_eax;
+    g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
+    return r;
+}
+
+static void host_gone_end(uint32_t online)
+{
+    static const uint32_t word[2] = { 0u, 2u };     /* +0xC8(arg, flags): flag 2 = "go on" */
+    uint32_t ph = MEM32(P1_CAR + 0x134Cu), end = MEM32(P1_CAR + 0x16D0u + 8u), st = MEM32(MODULE_STATE), r;
+    s_host_gone = 1;
+    xnet_hle_log("[SR7] the host left mid-race: the race ends the online race's way (our human phase %u, end %u; "
+                 "online +60 %u +5D %u; module state %u, step %u; frame %u)", ph, end, MEM32(online + 0x60u),
+                 MEM8(online + 0x5Du), st, MEM32(MODULE_STEP), MEM32(FRAME));
+    call_title(sub_0002B220, 0, online, word, 2);
+    r = call_title(sub_0002B400, online, 0, NULL, 0) & 0xFFu;
+    xnet_hle_log("[SR7] the host left: 0x2B400 -> %u; our human phase %u, end %u (2: out, no medal), "
+                 "module next %08x step %u (state was %u)", r, MEM32(P1_CAR + 0x134Cu), MEM32(P1_CAR + 0x16D0u + 8u),
+                 MEM32(MODULE_NEXT), MEM32(MODULE_STEP), st);
+}
+
 static void seen(uint32_t slot, uint32_t from, uint32_t eax, char how)
 {
     int i;
@@ -478,6 +531,9 @@ static void slot_call(uint32_t slot)
             s_go_done = 1;
         }
     }
+    if (slot == 2u && s_cur == M_RACE && sec && s_released && prim == s_prim && !s_host_gone &&
+        MEM32(sec + 0x60u) == 6u && bo3_res_abandoned())
+        host_gone_end(sec);
     if (slot == 2u && s_cur == M_RACE && sec && s_released && how != 'o' && prim == s_prim &&
         MEM32(prim + 0x40u) == 2u && bo3_res_hold()) {
         /* phase 4 (coopresult.c): the local human has finished, its shared

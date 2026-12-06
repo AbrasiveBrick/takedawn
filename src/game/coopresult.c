@@ -61,6 +61,9 @@ extern void sub_00102EE0(void);     /* a result record from a frozen result */
 extern void sub_00102F60(void);     /* a result record into a score object */
 extern void sub_0018E350(void);     /* a racer finishes */
 extern void sub_001938F0(void);     /* a score object's update */
+#if RES_BUILT && !defined(BO3_RELEASE_BUILD)
+extern void sub_00067650(void);     /* the race's pause-menu actions (ecx the code; 0xB Quit) */
+#endif
 extern int bo3_sync_on(void);
 extern int bo3_link_send(const void *buf, int len);
 extern int bo3_coopwt_result_send(const uint8_t *place, uint8_t final);
@@ -358,6 +361,44 @@ static void guest_step(void)
     bo3_link_send(d, sizeof d);
 }
 
+/* Test switch TAKEDAWN_COOP_TEST_HOSTQUIT=s (not in release builds): the
+ * host leaves s seconds into the race, once. "s": the pause menu's Quit, its
+ * Yes (the action 0x67650 runs with code 0xB after the fade: the race module
+ * is left, the flow goes to the online lobby path). "sk": the host's program
+ * ends there (_Exit: the link just stops, as a crash or a pulled cable).
+ * The guest's side is the test: its abandon line, then the race ended the
+ * online race's way (coopsr7.c, host_gone_end), no medal. */
+#if RES_BUILT && !defined(BO3_RELEASE_BUILD)
+static void test_hostquit(uint32_t phase)
+{
+    static int secs = -2, hard, done;
+    static unsigned long long t0;
+    if (secs == -2) {
+        const char *e = getenv("TAKEDAWN_COOP_TEST_HOSTQUIT");
+        secs = e && *e ? atoi(e) : -1;
+        hard = e && strchr(e, 'k') != NULL;
+    }
+    if (secs < 0 || done || s_role != 1 || phase != 2u)
+        return;
+    if (!t0) {
+        t0 = mono_ms();
+        return;
+    }
+    if (mono_ms() - t0 < (unsigned long long)secs * 1000ull)
+        return;
+    done = 1;
+    if (hard) {
+        xnet_hle_log("[RESULT] host: TAKEDAWN_COOP_TEST_HOSTQUIT: the program ends now (frame %u)", MEM32(FRAME));
+        _Exit(0);
+    }
+    xnet_hle_log("[RESULT] host: TAKEDAWN_COOP_TEST_HOSTQUIT: the pause menu's Quit (0x67650, code 0xB), frame %u",
+                 MEM32(FRAME));
+    call_regs(sub_00067650, 0, 0xBu, NULL, 0);
+}
+#else
+static void test_hostquit(uint32_t phase) { (void)phase; }
+#endif
+
 /* every flip (online.c, after bo3_sync_flip) */
 void bo3_res_flip(void)
 {
@@ -392,7 +433,8 @@ void bo3_res_flip(void)
     }
     if (!s_scratch)
         return;
-    if (phase == 3u && !s_sent_mine) {
+    test_hostquit(phase);
+    if (phase == 3u && !s_sent_mine && !s_abandon) {
         /* our human finished: the title's own online finish sends its result
          * to the partner (its 0xFDF00 finishes our network racer there) */
         uint32_t al;
@@ -438,6 +480,13 @@ void bo3_res_hold_frame(void)
         s_fin_logged = 1;
         xnet_hle_log("[RESULT] the place is in after %ld held frames", s_hold_frames);
     }
+}
+
+/* coopsr7.c: 1 on the guest once the host left before our place was final
+ * (its race is then ended the title's own way, bo3_sr7's host-left step) */
+int bo3_res_abandoned(void)
+{
+    return s_role == 2 && s_abandon;
 }
 
 /* coopwt.c: the local human's shared place (1-based), 0 not yet; -1 the

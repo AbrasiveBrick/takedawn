@@ -773,8 +773,9 @@ finishes reach it, and the other human's 0xC goes out only at the post-race
    better-of-two (Tanguy) as before.
 8. **Host leaves mid-race** (guest): the host's P gone, or [0x572D10] became our
    id, before our place is final -> no RESULT, the career's results never run
-   (no 0x62170, no medal), coopwt sends no MEDAL and writes nothing.
-   **Not coded yet: ending the race** (see open items). Guest leaves (host):
+   (no 0x62170 from the career, no medal), coopwt sends no MEDAL and writes
+   nothing, and the race is ended the online race's own way (section "The
+   host leaves mid-race" below). Guest leaves (host):
    its racer never finishes, the host's places settle, the host's race goes on.
 
 ### Checks for the first run (`TAKEDAWN_COOP_SYNC=1`, 1 lap)
@@ -794,11 +795,8 @@ finishes reach it, and the other human's 0xC goes out only at the post-race
 
 ### Open
 
-- **Ending the guest's race when the host leaves**: the title's online race
-  migrates the host (0xFD0C0 -> +0x80) and goes on. Find the online race's own
-  quit (pause menu Quit online, or the "connection interrupted" exit) with the
-  flow trace and call it at the abandon line. Test: guest alone after the host
-  quits mid-race, `TAKEDAWN_COOP_TEST_HOSTQUIT=s` to add.
+- Ending the guest's race when the host leaves: coded 2026-12-06, not run
+  yet (section "The host leaves mid-race").
 - Unit tests for the TKAI kinds 4 / 5 codec (glue today).
 
 ### Removing the local rivals when phase 4 passes (one step, plan)
@@ -816,3 +814,54 @@ finishes reach it, and the other human's 0xC goes out only at the post-race
   "update Takedawn" (statustext), no race with mixed versions; tests/coop
   `test_old_client` for 1 vs 2.
 - coopwt.h / coop.h comments, CHANGELOG, this README's v1 notes marked history.
+
+
+## The host leaves mid-race (guest; code 2026-12-06, not run yet)
+
+Tanguy (2026-12-04): the guest's race is shut down, no medal written, by the
+title's own code (no timers of ours). Static reading (PAL text.asm):
+
+| what | where (PAL) | notes |
+|---|---|---|
+| online update | 0x29A70 | state 6 (racing): **0x2A720** (the race frame, Start opens the online pause menu 0x559704); it returns 1 when every local racer has finished -> state 7 (0x2B180: results 0x62170, flow 0xB02101E9:0x943D84EE). Otherwise **0x2B400** |
+| the host's "go on" | **0x2B220** = online +0xC8 (ecx this; arg, flags; ret 8) | flags 2: +0x44 = -1, +0x5D = 1; the session calls it when the host's word comes (stay.c sets the same two bytes when its host quit on the results) |
+| a racer still racing when it comes | **0x2B400** (eax the online object) | +0x5D set: if our human has no end yet (RS0+8, [0x73BBB8] == 0) **0x18E350(P1, 2)** (end 2: out; 0x615D0 gives no medal for 2 / 3) and 0x62170(0x463F98); 0x63820 if [0x557D90]; [0x567B42] = 1; if [0x4D56D8] == 5: next module [0x4D5694] = 0x4D4328, [0x4D56D4] = 6 (the race module is left); flow event 0x37AAA797:0x94413FA7; returns 1 |
+| pause menu Quit (for the test) | **0x67650** ecx 0xB (after the Yes, 0x86B60 sets [0x557D88] = 0xB) | 0x61FF0(0x463F98), [0x567B42] = 0, flow 0x37AAA797:0x94413FA7, the same module switch. Code 9 is Retire (0x18E350(P1, 3), results flow) |
+
+So the online race does have an ending for "the race is over for you before
+you finished": the host's go-on word through +0xC8 and state 6's 0x2B400.
+In the career base the online object's update only ticks the session while
+racing (coopsr7.c), so its state 6 never runs that step.
+
+The code: coopresult.c's abandon line (the host's P gone, or the session
+made us the host, before our place was final) -> `bo3_res_abandoned()`; on
+the next career update coopsr7.c (`host_gone_end`, online state 6, once a
+race) makes the title's own calls: **0x2B220(0, 2)** on the online object, as
+the host's word does, then **0x2B400** as state 6 would. Our human's
+unfinished race ends out (end 2, no medal), the race module is left, the flow
+goes to the online lobby path (stay together decides what follows). If our
+human had finished (held for the shared place), 0x2B400 only leaves. The
+career's update stays held (bo3_res_hold: abandon), so the career's results
+and medal never run; coopresult does not send our end-2 result (0x2A870) to
+anyone. Log lines: `[SR7] the host left mid-race: ...`, `[SR7] the host left:
+0x2B400 -> 1; ...`.
+
+Test switch (host copy, not in release builds): `TAKEDAWN_COOP_TEST_HOSTQUIT=s`
+the host takes the pause menu's Quit s seconds into the race (0x67650 code
+0xB); `=sk` its program ends there instead (the link just stops). E.g.
+
+    HOST_ENV=TAKEDAWN_COOP_TEST_HOSTQUIT=40 S1_ENV=TAKEDAWN_COOP_SYNC=1 tools/headless/coop/run_pair.sh hq1
+    HOST_ENV=TAKEDAWN_COOP_TEST_HOSTQUIT=40k S1_ENV=TAKEDAWN_COOP_SYNC=1 tools/headless/coop/run_pair.sh hq2
+
+Checks for the first run (guest log):
+- `[RESULT] guest: the host left mid-race (...)`: how long after the host's
+  quit line (the title's own link loss; the time is the title's).
+- `[SR7] the host left: 0x2B400 -> 1`, our human phase 3 end 2 (or its
+  earlier end if it had finished), module next 004d4328 step 6. If [0x4D56D8]
+  was not 5 the module is not switched: say so, and what the flow did.
+- No `[RESULT] ... our result sent by 0x2A870`, no `flow state 210` (the
+  career's results screen), `[COOPWT] the host left mid-race: no medal`.
+- The save: peek.sh shows no medal for the event (the same as before the race).
+- After: where the guest lands (stay together: THE HOST LEFT line, the online
+  page or its own lobby), no hang, no crash; video of the guest.
+- The host's copy in the `=s` run: it leaves the race to the lobby path.
