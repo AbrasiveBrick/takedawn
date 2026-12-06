@@ -24,7 +24,7 @@
  *                            object runs the online post-race)
  *
  * How: the object at the stage's mode pointer gets a vtable of our own, whose
- * 65 entries are addresses the indirect-call lookup sends here (recomp_manual.c,
+ * 68 entries are addresses the indirect-call lookup sends here (recomp_manual.c,
  * BO3_SR7_VA_BASE); each entry calls the original methods with the same
  * stack arguments.
  */
@@ -33,7 +33,7 @@
 
 #include <stdint.h>
 
-#define BO3_SR7_SLOTS    65u
+#define BO3_SR7_SLOTS    68u   /* the mode base class: slots 0x00..0x10C (README "Road Rage rivals") */
 #define BO3_SR7_VA_BASE  0xFE7F4000u
 #define BO3_SR7_FLOWS    8u           /* flow states traced */
 #define BO3_SR7_FVA_BASE (BO3_SR7_VA_BASE + 0x200u)

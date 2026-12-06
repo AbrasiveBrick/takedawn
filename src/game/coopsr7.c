@@ -49,7 +49,11 @@ enum { M_OFF, M_LOG, M_RACE, M_RR };
 static const uint8_t k_argb[BO3_SR7_SLOTS] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 4, 8, 4, 8, 4, 16, 4, 0, 0, 4, 4, 8,
     8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 0, 0, 0, 0, 0, 4, 12, 0, 4, 4, 0, 0, 0,
-    12
+    12,
+    /* +0x104 (0x15680, ret 8), +0x108 (0x15690), +0x10C (Road Rage 0x25910,
+     * the rival spawner; 0 in Race): only the career's own methods call them
+     * (0x279D8, 0x278D5, 0x25716), so the career's answer (policy c) */
+    8, 0, 0
 };
 
 static int s_mode = -1;     /* the test switch (TAKEDAWN_COOP_SR7), M_OFF in a release */
@@ -501,13 +505,13 @@ static void slot_call(uint32_t slot)
 #define T10(n) T(n##0) T(n##1) T(n##2) T(n##3) T(n##4) T(n##5) T(n##6) T(n##7) T(n##8) T(n##9)
 T(0) T(1) T(2) T(3) T(4) T(5) T(6) T(7) T(8) T(9)
 T10(1) T10(2) T10(3) T10(4) T10(5)
-T(60) T(61) T(62) T(63) T(64)
+T(60) T(61) T(62) T(63) T(64) T(65) T(66) T(67)
 #define R(n) sr7_t##n
 #define R10(n) R(n##0), R(n##1), R(n##2), R(n##3), R(n##4), R(n##5), R(n##6), R(n##7), R(n##8), R(n##9)
 static const bo3_sr7_fn k_thunk[BO3_SR7_SLOTS] = {
     R(0), R(1), R(2), R(3), R(4), R(5), R(6), R(7), R(8), R(9),
     R10(1), R10(2), R10(3), R10(4), R10(5),
-    R(60), R(61), R(62), R(63), R(64)
+    R(60), R(61), R(62), R(63), R(64), R(65), R(66), R(67)
 };
 
 /* ---- the flow states' trace: each state object (FLOW + off) has a vtable of
