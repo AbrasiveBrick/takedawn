@@ -38,8 +38,8 @@ for i in range(n):
         if len(cars) <= i:
             continue
         h = at(host, t, i)
-        if h and h[1] < -1000.0:
-            parked += 1                 # the host has it parked (a respawn, Road Rage's start): not on the road
+        if h and (h[1] < -1000.0 or cars[i][1] < -1000.0):
+            parked += 1                 # parked on either copy (a respawn, Road Rage's start): not on the road
             continue
         if h:
             err.append(sum((a - b) ** 2 for a, b in zip(h, cars[i])) ** 0.5)
