@@ -57,7 +57,8 @@ static int s_npx;
 static volatile uint32_t s_rx_seq[6], s_rx_done[6];
 static uint8_t s_rx[6][REC_LEN];
 static volatile long s_sent, s_got, s_applied;
-static uint32_t s_crash_log[6];         /* each racer's last crash state logged */
+static uint32_t s_crash_log[6];
+static unsigned s_named_host;           /* the host's rivals whose names were logged */         /* each racer's last crash state logged */
 
 static unsigned long long wall_ms(void)
 {
@@ -179,6 +180,7 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
         return;
     if (host) {
         s_role = 1;
+        s_named_host = 0;
         xnet_hle_log("[SYNC] host: %d rivals of ours, records to the guest", rivals);
         return;
     }
@@ -297,6 +299,15 @@ static void host_send(void)
         MEM8(st + 0x15u) = MEM8(veh + 0x1528u);
         MEM8(st + 0x16u) = MEM8(veh + 0x1446u);
         crash_note((int)i, MEM8(veh + 0x210u), MEM32(veh + 0x1524u) & 0xFFu, 0xFFu, 0xFFu);
+        if (!(s_named_host & (1u << i))) {
+            char a[16];
+            int j;
+            s_named_host |= 1u << i;
+            for (j = 0; j < 15 && MEM16(drv + 0x1984u + 2u * (uint32_t)j); j++)
+                a[j] = (char)(MEM16(drv + 0x1984u + 2u * (uint32_t)j) < 128 ? MEM16(drv + 0x1984u + 2u * (uint32_t)j) : '?');
+            a[j] = 0;
+            xnet_hle_log("[SYNC] host: racer %u is '%s'", i, a);
+        }
         args[0] = rec; args[1] = veh + 0xB0u; args[2] = veh + 0xD0u; args[3] = ctl; args[4] = st; args[5] = stamp;
         call_regs(sub_00103CB0, drv + 0x10u, 0, 0, args, 6);
         d[16 + n * 52] = (uint8_t)i;
