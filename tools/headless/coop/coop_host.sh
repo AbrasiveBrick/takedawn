@@ -24,7 +24,14 @@ wait_flips 120
 : > "$D/hostready"
 : > "$D/cmds.txt"; n=0
 while [ ! -f "$D/stop" ]; do
-    alive
+    if [ -n "${HOST_EXIT_OK:-}" ] && ! kill -0 "$(cat "$D/pid")" 2>/dev/null; then
+        # HOST_EXIT_OK=1 (TAKEDAWN_COOP_TEST_HOSTQUIT=<s>k): the host program
+        # ends on purpose; the guest goes on alone until the run stops
+        note "the host program ended (on purpose: HOST_EXIT_OK)"
+        while [ ! -f "$D/stop" ]; do sleep 1; done
+        exit 0
+    fi
+    [ -n "${HOST_EXIT_OK:-}" ] || alive
     m=$(wc -l < "$D/cmds.txt")
     while [ "$n" -lt "$m" ]; do
         n=$((n + 1)); c=$(sed -n "${n}p" "$D/cmds.txt")
