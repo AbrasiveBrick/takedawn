@@ -58,22 +58,35 @@ static volatile uint32_t s_rx_seq[6], s_rx_done[6];
 static uint8_t s_rx[6][REC_LEN];
 static volatile long s_sent, s_got, s_applied;
 static uint32_t s_crash_log[6];
-/* phase 3: the guest's takedown / slam / contact events about the host's
- * rivals (the title's per-racer bits on its host peer, which its own record
- * never carries: 0x104600 encodes only the receiver's own racer), carried to
- * the host and applied there by the title's own 0x102B70 */
-#define EV_MAX 16
-static struct { uint32_t id; uint8_t racer, type, didit; int sends; } s_ev[EV_MAX];
-static uint32_t s_ev_id;
-static volatile uint32_t s_ev_in_id[64];
-static volatile uint8_t s_ev_in[64][3];
+/* phase 3: takedowns and hits (README "Phase 3"). The owner of the victim
+ * judges a takedown with the title's own 0x197730 / 0x197340 / 0x199160; the
+ * other copy's local credit on that victim is skipped (bo3_sync_takedown) and
+ * the owner's verdict is applied there by the title's own 0x102B70, as the
+ * title does for the other human. The hits (types 1-4: slam, slam, shunt,
+ * contact) a copy sees its own car make on a car the other copy owns go to
+ * that owner the same way, so its judge knows them (the title's flags do
+ * this for two humans only). Events go both ways on the race link, ordered,
+ * with cumulative acks: each is applied once. */
+#define EV_Q   32                   /* events in flight, each way */
+#define EV_MAX 16                   /* in one datagram */
+#define EV_IN  64
+typedef struct { uint32_t id; uint8_t type, att, vic; unsigned long long t; int late; } sync_ev;
+static sync_ev s_out[EV_Q];
+static uint32_t s_out_next = 1, s_out_acked;        /* the flip's */
+static volatile uint32_t s_peer_ack;                 /* from the network thread */
+static uint32_t s_in_next = 1;
+static unsigned long long s_ack_changed;
+static volatile uint32_t s_ev_in_id[EV_IN];
+static volatile uint8_t s_ev_in[EV_IN][3];          /* type, attacker, victim */
 static volatile uint32_t s_ev_in_n;
-static uint32_t s_ev_done[64];
-static int s_ev_ndone;
-static volatile long s_ev_sent, s_ev_applied;
+static uint32_t s_ev_seen;
+static volatile uint32_t s_race_id;
+static volatile long s_ev_sent, s_ev_applied, s_ev_old, s_td_skipped, s_td_judged, s_td_agreed, s_td_refused;
+static unsigned long long s_hit_last[5][6][6];      /* a repeated hit, at most every 250 ms */
 extern void sub_00102B70(void);
 extern int bo3_res_take(const void *buf, int len);
 extern void bo3_res_begin(int role);
+extern void bo3_trace_call(int id, void (*gen)(void));   /* cooptrace.c: counts, then runs it */
 static unsigned s_named_host;           /* the host's rivals whose names were logged */         /* each racer's last crash state logged */
 
 static unsigned long long wall_ms(void)
@@ -197,6 +210,16 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
     bo3_res_begin(host ? 1 : 2);        /* phase 4 (coopresult.c); off without the switch */
     if (!bo3_sync_on())
         return;
+    /* phase 3's events: a new race, new ids (the network thread drops the
+     * old race's from now on) */
+    s_race_id = bo3_coopwt_race();
+    s_out_next = 1;
+    s_out_acked = 0;
+    s_peer_ack = 0;
+    s_in_next = 1;
+    s_ev_seen = s_ev_in_n;
+    s_ack_changed = 0;
+    memset(s_hit_last, 0, sizeof s_hit_last);
     if (host) {
         s_role = 1;
         s_named_host = 0;
@@ -263,11 +286,24 @@ int bo3_sync_take(const void *buf, int len)
     if (b[6] == 4 || b[6] == 5)
         return bo3_res_take(buf, len);  /* phase 4: results (coopresult.c) */
     if (b[6] == 3) {
-        /* events (version 2, kind 3): id 4, racer, type, did-it each */
+        /* events: 8 the sender's cumulative ack, 12 the race id; each 8 bytes:
+         * id 4, type, attacker, victim (racer indexes, the same on both copies) */
+        uint32_t ack;
+        uint16_t race;
+        if (s_role == 0)
+            return 1;
+        memcpy(&ack, b + 8, 4);
+        memcpy(&race, b + 12, 2);
+        if (race != (uint16_t)s_race_id) {
+            s_ev_old++;
+            return 1;
+        }
+        if ((int32_t)(ack - s_peer_ack) > 0)
+            s_peer_ack = ack;
         n = b[5];
         for (k = 0; k < n && 16 + (k + 1) * 8 <= len; k++) {
             const uint8_t *e = b + 16 + k * 8;
-            uint32_t id, slot = s_ev_in_n % 64u;
+            uint32_t id, slot = s_ev_in_n % EV_IN;
             memcpy(&id, e, 4);
             s_ev_in[slot][0] = e[4];
             s_ev_in[slot][1] = e[5];
@@ -405,91 +441,346 @@ static void guest_apply(void)
     }
 }
 
-/* the guest: the title's bits about racers 2..5 on its host peer, taken
- * (and cleared) into events; each goes in the next 5 event datagrams */
-static void guest_events(void)
+static const char *const k_ev_name[5] = { "takedown", "slam", "slam (2)", "shunt", "contact" };
+
+static unsigned long long mono_ms(void)
 {
-    static const uint8_t type_of[5] = { 0, 1, 2, 3, 4 };    /* bit k: type k (README "SR5") */
-    uint8_t d[16 + EV_MAX * 8];
-    int i, b, k, n = 0;
-    for (i = 2; i < 6; i++) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
+}
+
+/* an event for the other copy (the flip's thread) */
+static void ev_push(int type, int att, int vic)
+{
+    sync_ev *e;
+    if (type < 0 || type > 4 || att < 0 || att > 5 || vic < 0 || vic > 5)
+        return;
+    if (type) {
+        unsigned long long now = mono_ms();
+        if (now - s_hit_last[type][att][vic] < 250)
+            return;
+        s_hit_last[type][att][vic] = now;
+    }
+    if (s_out_next - s_out_acked > EV_Q) {
+        xnet_hle_log("[SYNC] %s: event queue full (%u unacked): %s %d -> %d dropped", s_role == 1 ? "host" : "guest",
+                     s_out_next - s_out_acked - 1u, k_ev_name[type], att, vic);
+        return;
+    }
+    e = &s_out[s_out_next % EV_Q];
+    e->id = s_out_next++;
+    e->type = (uint8_t)type;
+    e->att = (uint8_t)att;
+    e->vic = (uint8_t)vic;
+    e->t = mono_ms();
+    e->late = 0;
+    xnet_hle_log("[SYNC] %s: event %u out: %s, racer %d on racer %d; frame %u", s_role == 1 ? "host" : "guest",
+                 e->id, k_ev_name[type], att, vic, MEM32(FRAME));
+}
+
+/* the network player record (P) whose racer (P + 0x6F0) is racer idx on this
+ * copy, when the other copy owns it: the guest's host P and proxies, the
+ * host's guest P; 0 for a racer this copy owns */
+static uint32_t remote_p(int idx)
+{
+    int k;
+    if (s_role == 1)
+        return idx == 1 ? other_player() : 0;
+    if (idx == 0)
+        return s_host_p;
+    for (k = 0; k < s_npx; k++)
+        if (s_px[k].racer == idx)
+            return MEM32(PEERS + 4u * (uint32_t)idx) == s_px[k].pp ? s_px[k].pp : 0;
+    return 0;
+}
+
+/* an event from the other copy, through the title's 0x102B70(P, the decoded
+ * state): +0x2C type, +0x28 racer, +0x24 "P's racer did it"; the event bytes
+ * +0x17..+0x1A none; +0xC keeps P + 0x4D9D. One side of the pair is always
+ * P's racer: the victim's P when the other copy owns the victim (a verdict),
+ * else the attacker's (a hit on a car of ours) */
+static void ev_apply(int type, int att, int vic)
+{
+    uint32_t P, st, args[2], nr = MEM32(NRACERS), V, before = 0, after = 0;
+    int didit, racer;
+    if (att < 0 || vic < 0 || (uint32_t)att >= nr || (uint32_t)vic >= nr || att == vic || type > 4)
+        return;
+    if ((P = remote_p(vic)) != 0) {
+        didit = 0;
+        racer = att;
+    } else if ((P = remote_p(att)) != 0) {
+        didit = 1;
+        racer = vic;
+    } else {
+        xnet_hle_log("[SYNC] %s: %s %d -> %d: neither racer is the other copy's here", s_role == 1 ? "host" : "guest",
+                     k_ev_name[type], att, vic);
+        return;
+    }
+    if (!s_scratch && !(s_scratch = title_alloc(0x100u)))
+        return;
+    V = MEM32(RACERS + 4u * (uint32_t)vic);
+    if (type == 0 && ok_va(V))
+        before = MEM8(V + 0x15D6u) ? MEM32(V + 0x15DCu) : 0;
+    st = s_scratch + 0xC0u;
+    memset((void *)XBOX_PTR(st), 0, 0x40u);
+    MEM8(st + 0x0Cu) = MEM8(P + 0x4D9Du);
+    MEM8(st + 0x24u) = (uint8_t)didit;
+    MEM32(st + 0x28u) = (uint32_t)racer;
+    MEM32(st + 0x2Cu) = (uint32_t)type;
+    args[0] = P;
+    args[1] = st;
+    call_regs(sub_00102B70, 0, 0, 0, args, 2);
+    s_ev_applied++;
+    if (type == 0 && ok_va(V)) {
+        uint32_t A = MEM32(RACERS + 4u * (uint32_t)att);
+        after = MEM8(V + 0x15D6u) ? MEM32(V + 0x15DCu) : 0;
+        if (after == A && before != A) {
+            s_td_agreed++;
+            xnet_hle_log("[SYNC] %s: takedown applied: racer %d on racer %d (the owner's verdict); frame %u",
+                         s_role == 1 ? "host" : "guest", att, vic, MEM32(FRAME));
+        } else {
+            s_td_refused++;
+            xnet_hle_log("[SYNC] %s: takedown racer %d on racer %d NOT applied: racer %d already taken down by %08x "
+                         "(racer %08x); frame %u", s_role == 1 ? "host" : "guest", att, vic, vic, before, A, MEM32(FRAME));
+        }
+    } else if (type)
+        xnet_hle_log("[SYNC] %s: %s applied: racer %d on racer %d; frame %u", s_role == 1 ? "host" : "guest",
+                     k_ev_name[type], att, vic, MEM32(FRAME));
+}
+
+/* the guest: the title's hit bits about racers 2..5 on its host peer (it sets
+ * them for every peer, but its record only carries the receiver's own racer):
+ * 0x4D93[i] "I did it to racer i", 0x4D8D[i] "racer i did it to me"; bit 0
+ * (takedown) is carried by bo3_sync_takedown instead */
+static void guest_hits(void)
+{
+    int i, b, t;
+    for (i = 2; i < 6; i++)
         for (b = 0; b < 2; b++) {
-            uint32_t at = s_host_p + (b ? 0x4D8Du : 0x4D93u) + (uint32_t)i;   /* 0x4D93 I did it to i; 0x4D8D i did it to me */
+            uint32_t at = s_host_p + (b ? 0x4D8Du : 0x4D93u) + (uint32_t)i;
             uint8_t v = MEM8(at);
-            int t;
             if (!v)
                 continue;
             MEM8(at) = 0;
-            for (t = 0; t < 5; t++)
-                if (v & (1u << t)) {
-                    for (k = 0; k < EV_MAX && s_ev[k].sends > 0; k++)
-                        ;
-                    if (k == EV_MAX)
-                        continue;
-                    s_ev[k].id = ++s_ev_id;
-                    s_ev[k].racer = (uint8_t)i;
-                    s_ev[k].type = type_of[t];
-                    s_ev[k].didit = (uint8_t)(b ? 0 : 1);
-                    s_ev[k].sends = 5;
-                    xnet_hle_log("[SYNC] guest: event %u: type %u, racer %d, %s", s_ev[k].id, s_ev[k].type, i,
-                                 b ? "it did it to me" : "I did it to it");
-                }
+            for (t = 1; t < 5; t++)
+                if (v & (1u << t))
+                    ev_push(t, b ? i : 1, b ? 1 : i);
         }
-    }
-    memset(d, 0, sizeof d);
-    memcpy(d, "TKAI", 4);
-    d[4] = 2;
-    d[6] = 3;
-    for (k = 0; k < EV_MAX; k++)
-        if (s_ev[k].sends > 0) {
-            uint8_t *e = d + 16 + n * 8;
-            memcpy(e, &s_ev[k].id, 4);
-            e[4] = s_ev[k].racer;
-            e[5] = s_ev[k].type;
-            e[6] = s_ev[k].didit;
-            s_ev[k].sends--;
-            n++;
-        }
-    d[5] = (uint8_t)n;
-    if (n && bo3_link_send(d, 16 + n * 8))
-        s_ev_sent++;
 }
 
-/* the host: each new event through the title's 0x102B70(P = the guest, the
- * decoded state): +0x2C type, +0x28 racer, +0x24 the guest did it; the
- * event bytes +0x17..+0x1A none; +0xC keeps P + 0x4D9D */
-static void host_events(void)
+/* both copies, every flip: the acks, the events in, then (every SEND_MS) the
+ * unacked events out with our ack */
+static void ev_flip(void)
 {
-    static uint32_t seen_n;
-    uint32_t P = other_player();
-    while (seen_n != s_ev_in_n) {
-        uint32_t slot = seen_n % 64u, id = s_ev_in_id[slot], st, args[2];
-        int k, dup = 0;
-        uint8_t racer = s_ev_in[slot][0], type = s_ev_in[slot][1], didit = s_ev_in[slot][2];
-        seen_n++;
-        for (k = 0; k < s_ev_ndone; k++)
-            dup |= s_ev_done[k] == id;
-        if (dup || !P || racer < 2 || racer > 5 || type > 4)
-            continue;
-        s_ev_done[s_ev_ndone % 64] = id;
-        if (s_ev_ndone < 64)
-            s_ev_ndone++;
-        if (!s_scratch && !(s_scratch = title_alloc(0x100u)))
-            return;
-        st = s_scratch + 0xC0u;
-        memset((void *)XBOX_PTR(st), 0, 0x40u);
-        MEM8(st + 0x0Cu) = MEM8(P + 0x4D9Du);
-        MEM8(st + 0x24u) = didit;
-        MEM32(st + 0x28u) = racer;
-        MEM32(st + 0x2Cu) = type;
-        args[0] = P;
-        args[1] = st;
-        call_regs(sub_00102B70, 0, 0, 0, args, 2);
-        s_ev_applied++;
-        xnet_hle_log("[SYNC] host: event %u applied: type %u, racer %u, %s", id, type, racer,
-                     didit ? "the guest did it to it" : "it did it to the guest");
+    static unsigned long long next, next_late;
+    unsigned long long now = mono_ms();
+    uint32_t pa = s_peer_ack, id;
+    if ((int32_t)(pa - s_out_acked) > 0 && (int32_t)(pa - s_out_next) < 0)
+        s_out_acked = pa;
+    while (s_ev_seen != s_ev_in_n) {
+        uint32_t slot = s_ev_seen % EV_IN;
+        s_ev_seen++;
+        if (s_ev_in_n - s_ev_seen >= EV_IN)
+            continue;                               /* overrun: resent anyway */
+        if (s_ev_in_id[slot] != s_in_next)
+            continue;                               /* a copy, or after a gap: resent */
+        s_in_next++;
+        s_ack_changed = now;
+        ev_apply(s_ev_in[slot][0], s_ev_in[slot][1], s_ev_in[slot][2]);
+    }
+    if (now >= next_late) {
+        next_late = now + 1000;
+        for (id = s_out_acked + 1u; id != s_out_next; id++) {
+            sync_ev *e = &s_out[id % EV_Q];
+            if (!e->late && now - e->t > 3000) {
+                e->late = 1;
+                xnet_hle_log("[SYNC] %s: event %u (%s %d -> %d) unacked for %llu ms (the link?)",
+                             s_role == 1 ? "host" : "guest", id, k_ev_name[e->type], e->att, e->vic, now - e->t);
+            }
+        }
+    }
+    if (now < next)
+        return;
+    next = now + SEND_MS;
+    if (s_out_next - s_out_acked > 1u || now - s_ack_changed < 1000) {
+        uint8_t d[16 + EV_MAX * 8];
+        uint32_t ack = s_in_next - 1u;
+        uint16_t race = (uint16_t)s_race_id;
+        int n = 0;
+        memset(d, 0, sizeof d);
+        memcpy(d, "TKAI", 4);
+        d[4] = 2;
+        d[6] = 3;
+        memcpy(d + 8, &ack, 4);
+        memcpy(d + 12, &race, 2);
+        for (id = s_out_acked + 1u; id != s_out_next && n < EV_MAX; id++, n++) {
+            const sync_ev *e = &s_out[id % EV_Q];
+            uint8_t *o = d + 16 + n * 8;
+            memcpy(o, &e->id, 4);
+            o[4] = e->type;
+            o[5] = e->att;
+            o[6] = e->vic;
+        }
+        d[5] = (uint8_t)n;
+        if (bo3_link_send(d, 16 + (n ? n : 1) * 8))
+            s_ev_sent++;
     }
 }
+
+/* the title's Score::Takedown 0x199160 (esi the attacker's score S, edi the
+ * victim racer; al 1 when it credited), wrapped (recomp_manual_pal.c). From
+ * 0x197340 (a credit this copy judged, return 0x1973C6) on a racer the other
+ * copy owns (kind 2): skipped, as the title skips a racer already taken
+ * down, unless it is the crasher's aftertouch (0x197730's third block: a
+ * local human, judged by its own copy in the title, which sees it alone). A
+ * credit this copy judged on its own racer goes to the other copy, but
+ * between the two humans, which the title's record carries. */
+static uint32_t s_score[6];   /* each racer's score S seen at a credit (run 3: S+0x68 on both copies) */
+
+void bo3_sync_takedown(void (*gen)(void))
+{
+    uint32_t ret = MEM32(g_esp), S = g_esi, V = g_edi, A;
+    int ai, vi, after;
+    if (s_role != 0 && ok_va(S) && ok_va(A = MEM32(S + 0xC8u)) && (ai = (int8_t)MEM8(A + 0x19BCu)) >= 0 && ai < 6)
+        s_score[ai] = S;
+    if (s_role == 0 || ret != 0x001973C6u || !ok_va(S) || !ok_va(V) || !ok_va(A = MEM32(S + 0xC8u))) {
+        bo3_trace_call(3, gen);
+        return;
+    }
+    ai = (int8_t)MEM8(A + 0x19BCu);
+    vi = (int8_t)MEM8(V + 0x19BCu);
+    after = vi >= 0 && vi < 6 && MEM8(S + 0x4F0u + (uint32_t)vi) && MEM32(A + 0x1920u) == 0u;
+    if (MEM32(V + 0x1920u) == 2u && !after) {
+        g_eax &= ~0xFFu;
+        g_esp += 4u;                                /* its ret: not credited here */
+        s_td_skipped++;
+        xnet_hle_log("[SYNC] %s: takedown racer %d on racer %d judged by the owner of racer %d, not here; frame %u",
+                     s_role == 1 ? "host" : "guest", ai, vi, vi, MEM32(FRAME));
+        return;
+    }
+    bo3_trace_call(3, gen);
+    if (g_eax & 0xFFu) {
+        s_td_judged++;
+        xnet_hle_log("[SYNC] %s: takedown racer %d on racer %d judged here%s; frame %u", s_role == 1 ? "host" : "guest",
+                     ai, vi, after ? " (aftertouch)" : "", MEM32(FRAME));
+        if (!(ai <= 1 && vi <= 1))
+            ev_push(0, ai, vi);
+    }
+}
+
+/* the host: a hit by one of its AI on the guest's car (the title raises its
+ * flags for a local human and a network racer only). kind 1 slam (0x197EE0:
+ * ecx the attacker's car, edi the victim's, al the slam's kind), 3 shunt
+ * (0x198020: eax the attacker's car, ebx the victim's), 4 contact (0x1981A0:
+ * ecx the attacker racer, eax the victim racer); al 1 when it counted */
+static void sync_hit(int which, void (*gen)(void))
+{
+    uint32_t A = 0, V = 0, slam2 = g_eax & 0xFFu;
+    if (s_role == 1) {
+        if (which == 1 && ok_va(g_ecx) && ok_va(g_edi)) {
+            A = MEM32(g_ecx + 0x13F4u);
+            V = MEM32(g_edi + 0x13F4u);
+        } else if (which == 3 && ok_va(g_eax) && ok_va(g_ebx)) {
+            A = MEM32(g_eax + 0x13F4u);
+            V = MEM32(g_ebx + 0x13F4u);
+        } else if (which == 4) {
+            A = g_ecx;
+            V = g_eax;
+        }
+    }
+    if (which == 4)
+        bo3_trace_call(1, gen);
+    else
+        gen();
+    if (s_role == 1 && (g_eax & 0xFFu) && ok_va(A) && ok_va(V) && MEM32(A + 0x1920u) == 1u && MEM32(V + 0x1920u) == 2u)
+        ev_push(which == 1 ? (slam2 ? 2 : 1) : which, (int8_t)MEM8(A + 0x19BCu), (int8_t)MEM8(V + 0x19BCu));
+}
+
+void bo3_sync_slam(void (*gen)(void)) { sync_hit(1, gen); }
+void bo3_sync_shunt(void (*gen)(void)) { sync_hit(3, gen); }
+void bo3_sync_contact(void (*gen)(void)) { sync_hit(4, gen); }
+
+/* Test switch TAKEDAWN_COOP_TEST_TD=s (not in release builds), phase 3's
+ * forced run: from s seconds into the race, the first car near enough for the
+ * title's judge (0x197730: within 160 units) gets the title's "last hit by"
+ * (0x197A20) and the title's crash (0x10DFD0), once. On the host: the
+ * nearest AI, hit by the guest's car (the host judges, the guest gets the
+ * verdict: count, boost, banner). On the guest: its own car, hit by the
+ * nearest proxy (the guest judges, the host gets the verdict). */
+#if SYNC_BUILT && !defined(BO3_RELEASE_BUILD)
+extern void sub_00197A20(void);
+extern void sub_0010DFD0(void);
+static void test_td(void)
+{
+    static int secs = -2;
+    static unsigned long long t0;
+    static uint32_t race_done = 0xFFFFFFFFu, t0_race = 0xFFFFFFFFu;
+    uint32_t nr = MEM32(NRACERS), me, i, best = 0, A, V, car;
+    float bd = 120.f * 120.f;
+    if (secs == -2) {
+        const char *e = getenv("TAKEDAWN_COOP_TEST_TD");
+        secs = e && *e ? atoi(e) : -1;
+    }
+    if (secs < 0 || race_done == s_race_id || MEM32(P1_PHASE) != 2u)
+        return;
+    if (t0_race != s_race_id) {
+        t0_race = s_race_id;                        /* racing from now */
+        t0 = mono_ms();
+        return;
+    }
+    if (mono_ms() - t0 < (unsigned long long)secs * 1000ull)
+        return;
+    me = 1;                                         /* the guest's car on both copies */
+    for (i = 0; i < nr && i < 6u; i++) {
+        uint32_t R = MEM32(RACERS + 4u * i), G = MEM32(RACERS + 4u * me);
+        float dx, dy, dz, d;
+        if (i == me || !ok_va(R) || !ok_va(G))
+            continue;
+        if (s_role == 1 ? MEM32(R + 0x1920u) != 1u : remote_p((int)i) == 0 || i == 0u)
+            continue;                               /* the host: its AI; the guest: proxies */
+        dx = MEMF(R + 0x40u) - MEMF(G + 0x40u);
+        dy = MEMF(R + 0x44u) - MEMF(G + 0x44u);
+        dz = MEMF(R + 0x48u) - MEMF(G + 0x48u);
+        d = dx * dx + dy * dy + dz * dz;
+        if (d < bd && !MEM8(R + 0x18FAu)) {
+            bd = d;
+            best = i;
+        }
+    }
+    if (!best)
+        return;
+    race_done = s_race_id;
+    A = MEM32(RACERS + 4u * (s_role == 1 ? me : best));
+    V = MEM32(RACERS + 4u * (s_role == 1 ? best : me));
+    /* the AI's car (racer + 0x2440); the guest's own: player car [R + 0x27D0]
+     * (0x6681A0 + i x 0x4AD0, as 0x197730 finds it) */
+    car = s_role == 1 ? MEM32(V + 0x2440u) : 0x006681A0u + MEM32(V + 0x27D0u) * 0x4AD0u;
+    if (!ok_va(car)) {
+        xnet_hle_log("[SYNC] test takedown: racer %u has no car", s_role == 1 ? best : me);
+        return;
+    }
+    xnet_hle_log("[SYNC] test takedown: racer %d hits racer %d (%.0f units), then its crash; frame %u",
+                 (int8_t)MEM8(A + 0x19BCu), (int8_t)MEM8(V + 0x19BCu), (double)__builtin_sqrtf(bd), MEM32(FRAME));
+    {
+        uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, seh = g_seh_ebp;
+        PUSH32(g_esp, 0u);
+        g_ecx = A + 0x10D0u;                        /* the attacker's S */
+        g_eax = V;
+        sub_00197A20();
+        g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
+        PUSH32(g_esp, (uint32_t)(int8_t)MEM8(V + 0x19BCu));
+        PUSH32(g_esp, car);
+        PUSH32(g_esp, 0x0064AFF8u);                 /* the crash manager */
+        PUSH32(g_esp, 0u);
+        g_esi = 0;                                  /* no crash info */
+        g_edi = 0;                                  /* no collision pair */
+        sub_0010DFD0();
+        g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
+    }
+}
+#else
+static void test_td(void) {}
+#endif
 
 void bo3_sync_flip(void)
 {
@@ -500,10 +791,10 @@ void bo3_sync_flip(void)
         return;
     if (s_role == 2 && s_npx) {
         guest_apply();
-        guest_events();
+        guest_hits();
     }
-    if (s_role == 1)
-        host_events();
+    ev_flip();
+    test_td();
     clock_gettime(CLOCK_MONOTONIC, &ts);
     now = (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
     if (s_role == 1 && MEM32(P1_PHASE) >= 1u && MEM32(P1_PHASE) <= 3u && now >= next) {
@@ -512,11 +803,20 @@ void bo3_sync_flip(void)
     }
     if (now >= next_log) {
         next_log = now + 5000;
-        if (s_sent || s_got || s_applied) {
+        if (s_sent || s_got || s_applied || s_ev_sent) {
             int k;
-            char line[300];
-            int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld, events sent %ld applied %ld",
-                             s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied, s_ev_sent, s_ev_applied);
+            char line[400];
+            int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld; events out %u acked %u, in %u, "
+                             "datagrams %ld, old race %ld; takedowns judged %ld, left to the owner %ld, verdicts applied %ld "
+                             "refused %ld", s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied, s_out_next - 1u,
+                             s_out_acked, s_in_next - 1u, s_ev_sent, s_ev_old, s_td_judged, s_td_skipped, s_td_agreed,
+                             s_td_refused);
+            for (k = 0; k < 6 && o < (int)sizeof line - 20; k++) {
+                uint32_t S = s_score[k], A = ok_va(S) ? MEM32(S + 0xC8u) : 0;
+                if (ok_va(A) && (int8_t)MEM8(A + 0x19BCu) == k)
+                    o += snprintf(line + o, sizeof line - (size_t)o, "%s %d:%u", o && strstr(line, "; takedowns of") ? "" : "; takedowns of",
+                                  k, MEM32(S + 0x68u));
+            }
             for (k = 0; k < s_npx && o < (int)sizeof line - 60; k++) {
                 uint32_t veh = MEM32(s_px[k].pp + 0x6F4u), m = ok_va(veh) ? MEM32(veh + 0x204u) : 0;
                 if (ok_va(m))
