@@ -611,8 +611,7 @@ car, hit by the nearest proxy.
 
 1. Forced, guest on AI: host TAKEDAWN_COOP_TEST_TD=20. Pass: host "judged
    here" racer 1 on k about 1 s after the crash; guest "takedown applied"
-   (its takedown count R+0x113C+... S+0x68 up by 1, the banner in the
-   video, boost); no "judged here" for that crash on the guest (its own
+   (the guest's score S+0x68 up by 1, the banner in the video, boost); no "judged here" for that crash on the guest (its own
    judge "not here"); acked within 200 ms.
 2. Forced, AI on guest: guest TAKEDAWN_COOP_TEST_TD=20. Pass: guest judges
    k on 1, host applies (the AI's S+0x68 +1); the host's own judge "not here".
