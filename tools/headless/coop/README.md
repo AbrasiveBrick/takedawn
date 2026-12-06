@@ -726,14 +726,8 @@ car, when within 120 units (run 4).
   aftertouch on a network car), so it applies the guest's verdict; if the
   host's own judge credited another attacker first, "NOT applied" says so.
   The title has no undo; measure how often in run 3.
-- Road Rage: its +0x5C (0x25F30) counts a takedown for 0x261C0 only for
-  victim kind 1 and attacker kind 0, and 0x261C0 also moves the targets
-  (R+0x16C8, 0x73A4B4). On the guest the proxies are kind 2, on the host the
-  guest is: neither copy counts the guest's Road Rage takedowns. Proposed:
-  the RR targets live on the host (its AI), the host runs 0x261C0's target
-  part for the guest's verdicts too, and the guest's count runs 0x261C0
-  for proxies through a wrapper on 0x25F30 (a proxy's racer is the network
-  class: check +0x16C8 / +0x10D8 / +0x1144 there before using them).
+- Road Rage, the guest's takedowns: fixed below ("Road Rage: the guest's
+  takedowns"), not run yet.
 - 0x197560 (from 0x1938F0, the score's frame): crashes an AI (kind 1) as a
   score event's result (S+0x5E0, a chain S+0x5D5 / +0x5D7). On the guest
   it never fires on a proxy (kind 2); to identify which feature it is and
@@ -741,6 +735,77 @@ car, when within 120 units (run 4).
 - A verdict that lands after the proxy's next crash began (0x197730 clears
   +0x15D6 at each crash) is credited to the new crash; needs a crash longer
   than the 1 s wait + one-way delay, so rare; the log shows it.
+### Road Rage: the guest's takedowns (static reading + code, 2026-12-06, not run)
+
+PAL text.asm + default.xbe (.rdata: RR vtable 0x3A9A98 +0x5C = 0x25F30,
++0x4C = 0x25C60; 0x3B19AC = 1.0, 0x3B1A70 = 0.3).
+
+**Why they did not count.** RR's +0x5C, **0x25F30(victim, attacker)**, runs
+Race's 0x274E0 (boost), sets the mode's +0x68[player] flag for a local
+human with R+0x11F1, then calls **0x261C0** (eax victim, ecx mode, attacker
+pushed) only when victim kind == 1 and attacker kind == 0 (or a human victim
+with +0x16C4 < 0.3). 0x261C0 has two halves:
+
+- the victim's: +0x16C8 (in race) down, at 0 the alive count 0x73A4B4 down;
+  +0x16C4 -= 1.0. The AI racer update (0x170B78) then takes an AI with
+  +0x16C8 == 0 out of the race (0x171760: +0x19A8 = 0) once its crash is
+  over, and the spawner 0x25910 brings it back 30 nodes ahead of its human
+  (it needs +0x19A8 == 0 and +0x16C8 == 0).
+- the attacker's: **+0x113C** + 1 (the TAKEDOWNS the HUD shows, and the count
+  coopwt.c reads for the Road Rage medal), then for the local human that did
+  it (humans 0x73A4E0 + i * 0x27E0, i < [0x73A4D0]): points (+0x111C,
+  +0x117C, table 0x3F7860), the bronze / silver / gold step +0x1144 against
+  its target table +0x1150 (0x3C87D4, from stagehed +0x3A0 at the RR start
+  when one human) and its banner 0x19A1B0.
+
+The guest on a rival: on the host the guest is kind 2, on the guest the
+proxy is kind 2, so neither copy ran 0x261C0. 0x199160 itself counted S+0x68
+on both (phase 3), which is why "takedowns of r:n" agreed while the Road
+Rage counter stayed at 0. The host's AI also kept +0x16C8 = 1, so a rival
+the guest took down recovered in place instead of leaving and coming back
+ahead, as it does after the host's takedown.
+
+**Fix (coopsync.c bo3_sync_rr_takedown, wrapper on 0x25F30, needs regen):**
+the title's 0x25F30 runs as is, then, as the title does for a split-screen
+human:
+- host, an AI taken down by the guest (racer 1, kind 2): **0x261C0 as is**:
+  the AI's half on the AI the host owns, +0x113C on the guest's racer there;
+  the HUD loop finds no local human for it and does nothing.
+- guest, a proxy (racer 2..5) taken down by its own human: **0x261C0** with
+  the proxy's +0x16C8 at 0 for the call (so only the attacker's half runs),
+  then the proxy's +0x16C8, +0x16C4 and 0x73A4B4 put back: the host runs the
+  victim's half on the AI itself for this same takedown.
+
+Each runs once per takedown per copy: the judge's 0x199160 on one copy, the
+verdict's 0x102B70 -> 0x199160 on the other (aftertouch: the other way
+round). Log: `[SYNC] host|guest: road rage takedown racer a on racer v
+counted (...)`, and "road rage counted n" on the 5 s line.
+
+**Run (cachyos3, a co-op Road Rage, TAKEDAWN_COOP_SYNC=1):**
+1. Forced: host TAKEDAWN_COOP_TEST_TD=20. Pass: host "judged here" 1 on k,
+   then "host: road rage takedown racer 1 on racer k counted" with racer k
+   in race 0; guest "takedown applied" then "guest: road rage takedown ...
+   counted" with racer 1 count 1; the guest's TAKEDOWNS counter 1 and the
+   takedown points in its video; on the host, racer k leaves the race after
+   its crash and comes back ahead (+0x19A8 0 then 1).
+2. Natural: one full Road Rage, autopilot: each guest takedown of a rival
+   counted once on each copy ("road rage counted" equal to the guest's
+   takedowns of rivals); the guest's medal from its own +0x113C (coopwt.c)
+   matches its counter.
+3. Regression: the host's own takedowns count as before; no "counted" line
+   for a takedown on a human.
+
+**Open (two humans, left as the title has it for now).** A takedown of the
+other human: the victim's copy runs 0x25F30's human-victim branch (+0x16C4 <
+0.3 -> 0x261C0: the victim's +0x16C8, the Road Rage wreck-out at 0 and +0x113C
+for the attacker's racer there), but the attacker's copy, which gets the
+credit from the record, sees a kind-2 victim and counts nothing for its own
+human. Whether a partner takedown should count in co-op Road Rage (it does in
+the title's split-screen when +0x16C4 < 0.3) is Tanguy's call. Also the mode's
++0x68[player] flag (0x25F30 for a local human with R+0x11F1; at that human's
+next crash 0x25C60 sets every AI's +0x23F8 = 2) is not raised on the host for
+the guest.
+
 ## Phase 4: one result, the career's results and medals (code 2026-12-06, not run yet)
 
 Static reading (PAL, generated code, text.asm and default.xbe's vtables) and

@@ -39,6 +39,7 @@ extern void sub_0005F250(void);     /* the career's race setup for a World Tour 
 #define NPEERS    0x00572CB8u
 #define RACERS    0x0073A4B8u
 #define NRACERS   0x0073A4ACu
+#define ALIVE     0x0073A4B4u       /* Road Rage: the cars in the race (0x261C0, 0x25910) */
 #define FRAME     0x004A20A4u
 #define RACE_T0   0x005A3A70u       /* the race's first frame (0x101450) */
 #define P1_PHASE  (0x0073A4E0u + 0x134Cu)
@@ -805,6 +806,61 @@ static void sync_hit(int which, void (*gen)(void))
         ev_push(which == 1 ? (slam2 ? 2 : 1) : which, (int8_t)MEM8(A + 0x19BCu), (int8_t)MEM8(V + 0x19BCu));
 }
 
+/* Road Rage's takedown (the RR mode object's +0x5C, 0x25F30: ecx the mode,
+ * [esp+4] the victim racer, [esp+8] the attacker), wrapped
+ * (recomp_manual_pal.c). After the Race part (0x274E0, boost) it counts a
+ * takedown for Road Rage through 0x261C0 (eax the victim, ecx the mode, the
+ * attacker pushed) only for a victim of kind 1 (AI) and an attacker of kind 0
+ * (a local human). 0x261C0 has two halves: the victim's (its in-race count
+ * +0x16C8 down, the cars-alive count 0x73A4B4 down: the AI racer update then
+ * takes it out of the race at 0x170B78 -> 0x171760 and the spawner 0x25910
+ * brings it back ahead of its human) and the attacker's (+0x113C, then, for
+ * the local human that did it, the points, the bronze / silver / gold steps
+ * and their banners 0x19A1B0). In co-op the guest's takedown of a rival
+ * misses both: on the host the guest is kind 2, on the guest the rival
+ * (a proxy) is. So, as the title does for a split-screen human:
+ * - host, an AI taken down by the guest: 0x261C0 as is (the AI's halves are
+ *   the host's, it owns the AI; +0x113C on the guest's racer here; the HUD
+ *   loop finds no local human and does nothing);
+ * - guest, a proxy taken down by the guest: 0x261C0 for the attacker's
+ *   half, the proxy's +0x16C8 / +0x16C4 and 0x73A4B4 kept as they were (the
+ *   host runs the victim's half on the AI itself for this same takedown).
+ * Called once per takedown on each copy: the judge's 0x199160 on one, the
+ * verdict's (0x102B70 -> 0x199160) on the other. Two humans: left as the
+ * title has it (README "Road Rage: the guest's takedowns"). */
+extern void sub_000261C0(void);
+static long s_rr_counted;
+
+void bo3_sync_rr_takedown(void (*gen)(void))
+{
+    uint32_t mode = g_ecx, V = MEM32(g_esp + 4u), A = MEM32(g_esp + 8u), args[1];
+    int vi, ai;
+    gen();
+    if (s_role == 0 || !ok_va(mode) || !ok_va(V) || !ok_va(A))
+        return;
+    vi = (int8_t)MEM8(V + 0x19BCu);
+    ai = (int8_t)MEM8(A + 0x19BCu);
+    args[0] = A;
+    if (s_role == 1 && MEM32(V + 0x1920u) == 1u && MEM32(A + 0x1920u) == 2u && ai == 1) {
+        call_regs(sub_000261C0, V, mode, 0, args, 1);
+        s_rr_counted++;
+        xnet_hle_log("[SYNC] host: road rage takedown racer %d on racer %d counted (0x261C0: racer %d in race %d, "
+                     "alive %d; racer %d count %u); frame %u", ai, vi, vi, (int)MEM32(V + 0x16C8u), (int)MEM32(ALIVE),
+                     ai, MEM32(A + 0x113Cu), MEM32(FRAME));
+    } else if (s_role == 2 && MEM32(V + 0x1920u) == 2u && MEM32(A + 0x1920u) == 0u && vi >= 2 && remote_p(vi) != 0) {
+        uint32_t in_race = MEM32(V + 0x16C8u), hit = MEM32(V + 0x16C4u), alive = MEM32(ALIVE);
+        MEM32(V + 0x16C8u) = 0;                     /* the victim's half: the host's */
+        call_regs(sub_000261C0, V, mode, 0, args, 1);
+        MEM32(V + 0x16C8u) = in_race;
+        MEM32(V + 0x16C4u) = hit;
+        MEM32(ALIVE) = alive;
+        s_rr_counted++;
+        xnet_hle_log("[SYNC] guest: road rage takedown racer %d on racer %d counted (0x261C0: racer %d count %u, "
+                     "takedowns %u, step %d); frame %u", ai, vi, ai, MEM32(A + 0x113Cu), MEM32(A + 0x1138u),
+                     (int)MEM32(A + 0x1144u), MEM32(FRAME));
+    }
+}
+
 void bo3_sync_slam(void (*gen)(void)) { sync_hit(1, gen); }
 void bo3_sync_shunt(void (*gen)(void)) { sync_hit(3, gen); }
 void bo3_sync_contact(void (*gen)(void)) { sync_hit(4, gen); }
@@ -922,9 +978,9 @@ void bo3_sync_flip(void)
             char line[400];
             int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld; events out %u acked %u, in %u, "
                              "datagrams %ld, old race %ld; takedowns judged %ld, left to the owner %ld, verdicts applied %ld "
-                             "refused %ld", s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied, s_out_next - 1u,
-                             s_out_acked, s_in_next - 1u, s_ev_sent, s_ev_old, s_td_judged, s_td_skipped, s_td_agreed,
-                             s_td_refused);
+                             "refused %ld, road rage counted %ld", s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied,
+                             s_out_next - 1u, s_out_acked, s_in_next - 1u, s_ev_sent, s_ev_old, s_td_judged, s_td_skipped,
+                             s_td_agreed, s_td_refused, s_rr_counted);
             for (k = 0; k < 6 && o < (int)sizeof line - 20; k++) {
                 uint32_t S = s_score[k], A = ok_va(S) ? MEM32(S + 0xC8u) : 0;
                 if (ok_va(A) && (int8_t)MEM8(A + 0x19BCu) == k)

@@ -304,6 +304,11 @@ extern void sub_00115070_gen(void);
 extern void sub_00025C60_gen(void);
 void sub_00115070(void) { bo3_trace_call(7, sub_00115070_gen); }   /* region: PAL only */
 void sub_00025C60(void) { bo3_trace_call(8, sub_00025C60_gen); }   /* region: PAL only */
+/* co-op Road Rage (../coopsync.c): the guest's takedowns of rivals counted by
+ * the career's own 0x261C0 on both copies */
+extern void bo3_sync_rr_takedown(void (*gen)(void));
+extern void sub_00025F30_gen(void);
+void sub_00025F30(void) { bo3_sync_rr_takedown(sub_00025F30_gen); }   /* region: PAL only */
 /* phase 3 run 4: the title's flags for the other copy after a credit between a
  * local human and a network racer (0x197340: 0x1906D0 "racer i did it to me",
  * 0x190700 "I did it to racer i") */
