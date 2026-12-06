@@ -3876,8 +3876,9 @@ static void handle(int si, const char *cmd, const char *body)
                 wstate = "gone";
             else if ((wrank = race_rank(wr, si)), !(sg = race_succ(wr)))
                 /* a race that started with every seat taken (the game a
-                 * waiter missed raced again full) has none for it */
-                wstate = wr->nmember >= race_cap(wr) ? "full" : "racing";
+                 * waiter missed raced again full) has none for it; a racer
+                 * of it waits for its host to make the game again */
+                wstate = wr->nmember >= race_cap(wr) && !race_member(wr, s->name) ? "full" : "racing";
             else {
                 int pos = -1, listable;
                 for (k = 0; k < total && pos < 0; k++)
