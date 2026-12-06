@@ -6,7 +6,7 @@ H=$S/runH
 fresh_root G
 GAME_DIR=$S/rootG CAPTURE=1 scene_start $S/runG RECOMP_SAVE_DIR=$S/rootG RECOMP_SETTINGS=none TAKEDAWN_QUIT_MENU=1 \
     $NET_ENV TAKEDAWN_PORT_OFFSET=30880 TAKEDAWN_NET_ID=10.77.7.2 TAKEDAWN_NET_FORCE_PUBLIC=1 \
-    TAKEDAWN_GAMERTAG=GuestS TAKEDAWN_NET_TRACE=1 RECOMP_DEBUG=autopilot=1 $G_ENV ${S1_ENV:-} "$@"
+    TAKEDAWN_GAMERTAG=GuestS TAKEDAWN_NET_TRACE=1 RECOMP_DEBUG=autopilot=1 $G_ENV ${S1_ENV:-} ${GUEST_ENV:-} "$@"
 t=$(date +%s)
 until [ -f "$H/hostready" ]; do alive; sleep 1; [ $(( $(date +%s) - t )) -gt 900 ] && die "host not ready"; done
 to_online_page

@@ -6,7 +6,7 @@ H_ENV="TAKEDAWN_COOP_CODE=${COOP_CODE:-TKCWA}"
 fresh_GA=1; fresh_root H
 GAME_DIR=$S/rootH CAPTURE=1 scene_start $S/runH RECOMP_SAVE_DIR=$S/rootH RECOMP_SETTINGS=none TAKEDAWN_QUIT_MENU=1 \
     $NET_ENV TAKEDAWN_PORT_OFFSET=30870 TAKEDAWN_NET_ID=10.77.7.1 TAKEDAWN_NET_FORCE_PUBLIC=1 \
-    TAKEDAWN_GAMERTAG=HostS TAKEDAWN_NET_TRACE=1 RECOMP_DEBUG=autopilot=1 $H_ENV ${S1_ENV:-} "$@"
+    TAKEDAWN_GAMERTAG=HostS TAKEDAWN_NET_TRACE=1 RECOMP_DEBUG=autopilot=1 $H_ENV ${S1_ENV:-} ${HOST_ENV:-} "$@"
 to_online_page
 for k in 1 2 3 4; do press down:200 20; done   # WORLD TOUR CO-OP, the 5th line
 burst online 10 2; wait_flip "$BURST_F0"; wait_flips 30; collect_bursts
