@@ -632,7 +632,13 @@ static void ev_apply(int type, int att, int vic)
     if (type == 0 && ok_va(V)) {
         uint32_t A = MEM32(RACERS + 4u * (uint32_t)att);
         after = MEM8(V + 0x15D6u) ? MEM32(V + 0x15DCu) : 0;
-        if (after == A && before != A) {
+        if (before == A && (att <= 1 && vic <= 1)) {
+            /* two humans: the title's record flag (0x1906D0 / 0x190700 ->
+             * 0x102B70) got there first; 0x199160 refused the second one */
+            s_td_agreed++;
+            xnet_hle_log("[SYNC] %s: takedown racer %d on racer %d already credited by the title's record; frame %u",
+                         s_role == 1 ? "host" : "guest", att, vic, MEM32(FRAME));
+        } else if (after == A && before != A) {
             s_td_agreed++;
             xnet_hle_log("[SYNC] %s: takedown applied: racer %d on racer %d (the owner's verdict); frame %u",
                          s_role == 1 ? "host" : "guest", att, vic, MEM32(FRAME));
@@ -731,8 +737,14 @@ static void ev_flip(void)
  * copy owns (kind 2): skipped, as the title skips a racer already taken
  * down, unless it is the crasher's aftertouch (0x197730's third block: a
  * local human, judged by its own copy in the title, which sees it alone). A
- * credit this copy judged on its own racer goes to the other copy, but
- * between the two humans, which the title's record carries. */
+ * credit this copy judged on its own racer goes to the other copy, the two
+ * humans included: the title's record flag for them (0x1906D0 / 0x190700)
+ * rides one record only (0x102B20 clears it after the send), and while the
+ * victim's car is crashed on the receiving copy that record goes to the
+ * crash replay ring (0x1011E0, P+0x176C), which 0x101260 drops unapplied
+ * when the replay's sequence steps past it (td4: the host never credited).
+ * Whichever reaches the other copy first is credited by 0x199160; it
+ * refuses the second (the victim's +0x15D6). */
 static uint32_t s_score[6];   /* each racer's score S seen at a credit (run 3: S+0x68 on both copies) */
 
 void bo3_sync_takedown(void (*gen)(void))
@@ -761,8 +773,7 @@ void bo3_sync_takedown(void (*gen)(void))
         s_td_judged++;
         xnet_hle_log("[SYNC] %s: takedown racer %d on racer %d judged here%s; frame %u", s_role == 1 ? "host" : "guest",
                      ai, vi, after ? " (aftertouch)" : "", MEM32(FRAME));
-        if (!(ai <= 1 && vi <= 1))
-            ev_push(0, ai, vi);
+        ev_push(0, ai, vi);
     }
 }
 
