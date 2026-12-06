@@ -347,6 +347,14 @@ static int cw_candidates(const coop_event_info *out[], uint8_t tracks[], int cap
             int t, gold, dup = 0;
             if (!cw_offered(e) || !bo3_coop_bit(s_peer.open, e->id) || !bo3_coop_bit(s_peer.popen, e->id))
                 continue;
+#ifndef BO3_RELEASE_BUILD
+            {
+                /* tests: TAKEDAWN_COOP_PICK=<event> offers that event alone */
+                const char *f = getenv("TAKEDAWN_COOP_PICK");
+                if (f && *f && atoi(f) != e->id)
+                    continue;
+            }
+#endif
             gold = cw_stored(e->id) >= COOP_GOLD;
             if (gold != pass)
                 continue;

@@ -24,6 +24,7 @@
 static const char *const k_name[] = {
     "0x10E050 crash", "0x1981A0 contact", "0x197730 pending takedown", "0x199160 Score::Takedown",
     "0x102B70 record events", "0x101610 apply record", "0x10F6A0 network car update",
+    "0x115070 respawn", "0x25C60 Road Rage +0x4C",
 };
 #define TR_N ((int)(sizeof k_name / sizeof k_name[0]))
 static int s_on = -1;
@@ -43,7 +44,7 @@ void bo3_trace_call(int id, void (*gen)(void))
     if (on() && id >= 0 && id < TR_N) {
         s_cnt[id]++;
         /* the per-frame ones (record apply, network car update): counted only */
-        if (id < 5 && s_logged[id] < 40) {
+        if ((id < 5 || id >= 7) && s_logged[id] < 40) {
             s_logged[id]++;
             xnet_hle_log("[TRACE] %s: eax %08x ecx %08x edx %08x esi %08x edi %08x; args %08x %08x %08x %08x; ret %08x; frame %u",
                          k_name[id], g_eax, g_ecx, g_edx, g_esi, g_edi, MEM32(g_esp + 4u), MEM32(g_esp + 8u),

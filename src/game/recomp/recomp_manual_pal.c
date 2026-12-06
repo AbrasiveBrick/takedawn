@@ -290,6 +290,10 @@ void sub_00199160(void) { bo3_trace_call(3, sub_00199160_gen); }   /* region: PA
 void sub_00102B70(void) { bo3_trace_call(4, sub_00102B70_gen); }   /* region: PAL only */
 void sub_00101610(void) { bo3_trace_call(5, sub_00101610_gen); }   /* region: PAL only */
 void sub_0010F6A0(void) { bo3_trace_call(6, sub_0010F6A0_gen); }   /* region: PAL only */
+extern void sub_00115070_gen(void);
+extern void sub_00025C60_gen(void);
+void sub_00115070(void) { bo3_trace_call(7, sub_00115070_gen); }   /* region: PAL only */
+void sub_00025C60(void) { bo3_trace_call(8, sub_00025C60_gen); }   /* region: PAL only */
 
 /* Spike SR3 (synced rivals): the other player's car record, then its twin's
  * copy (../coopsr3.c, TAKEDAWN_COOP_SR3). PAL only. */

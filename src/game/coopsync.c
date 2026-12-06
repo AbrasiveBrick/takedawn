@@ -58,6 +58,20 @@ static volatile uint32_t s_rx_seq[6], s_rx_done[6];
 static uint8_t s_rx[6][REC_LEN];
 static volatile long s_sent, s_got, s_applied;
 static uint32_t s_crash_log[6];
+/* phase 3: the guest's takedown / slam / contact events about the host's
+ * rivals (the title's per-racer bits on its host peer, which its own record
+ * never carries: 0x104600 encodes only the receiver's own racer), carried to
+ * the host and applied there by the title's own 0x102B70 */
+#define EV_MAX 16
+static struct { uint32_t id; uint8_t racer, type, didit; int sends; } s_ev[EV_MAX];
+static uint32_t s_ev_id;
+static volatile uint32_t s_ev_in_id[64];
+static volatile uint8_t s_ev_in[64][3];
+static volatile uint32_t s_ev_in_n;
+static uint32_t s_ev_done[64];
+static int s_ev_ndone;
+static volatile long s_ev_sent, s_ev_applied;
+extern void sub_00102B70(void);
 static unsigned s_named_host;           /* the host's rivals whose names were logged */         /* each racer's last crash state logged */
 
 static unsigned long long wall_ms(void)
@@ -89,6 +103,8 @@ int bo3_sync_on(void)
 }
 
 static int ok_va(uint32_t v) { return v >= 0x10000u && v < 0x04000000u; }
+/* the title's data, its contiguous memory (0x80000000 up) included */
+static int ok_data(uint32_t v) { return ok_va(v) || (v >= 0x80000000u && v < 0x84000000u); }
 
 static uint32_t title_alloc(uint32_t size)
 {
@@ -241,6 +257,21 @@ int bo3_sync_take(const void *buf, int len)
     uint32_t seq;
     if (len < 16)
         return 1;
+    if (b[6] == 3) {
+        /* events (version 2, kind 3): id 4, racer, type, did-it each */
+        n = b[5];
+        for (k = 0; k < n && 16 + (k + 1) * 8 <= len; k++) {
+            const uint8_t *e = b + 16 + k * 8;
+            uint32_t id, slot = s_ev_in_n % 64u;
+            memcpy(&id, e, 4);
+            s_ev_in[slot][0] = e[4];
+            s_ev_in[slot][1] = e[5];
+            s_ev_in[slot][2] = e[6];
+            s_ev_in_id[slot] = id;
+            s_ev_in_n++;
+        }
+        return 1;
+    }
     n = b[5];
     memcpy(&seq, b + 8, 4);
     for (k = 0; k < n && 16 + (k + 1) * 52 <= len; k++) {
@@ -341,10 +372,10 @@ static void guest_apply(void)
              * (0x1AA400: the roster [[0x4D564C] + 0xC] + 0xBF0, index r minus
              * the host's one player; the same table on both copies); the
              * race setup named the proxy after the host (its P) */
-            uint32_t ro = MEM32(0x004D564Cu), tab = ok_va(ro) ? MEM32(ro + 0xCu) : 0, name;
+            uint32_t ro = MEM32(0x004D564Cu), tab = ok_data(ro) ? MEM32(ro + 0xCu) : 0, name;
             int i;
             s_px[k].named = 1;
-            if (ok_va(tab) && ok_va(name = MEM32(tab + 4u * (uint32_t)(r - 1) + 0xBF0u))) {
+            if (ok_data(tab) && ok_data(name = MEM32(tab + 4u * (uint32_t)(r - 1) + 0xBF0u))) {
                 for (i = 0; i < 15 && MEM16(name + 2u * (uint32_t)i); i++)
                     MEM16(s_px[k].drv + 0x1984u + 2u * (uint32_t)i) = MEM16(name + 2u * (uint32_t)i);
                 MEM16(s_px[k].drv + 0x1984u + 2u * (uint32_t)i) = 0;
@@ -356,7 +387,8 @@ static void guest_apply(void)
                     a[i] = 0;
                     xnet_hle_log("[SYNC] guest: racer %d named '%s'", r, a);
                 }
-            }
+            } else
+                xnet_hle_log("[SYNC] guest: racer %d: no roster name (roster %08x, table %08x)", r, ro, tab);
         }
         if (!seq || seq == s_rx_done[r])
             continue;
@@ -368,6 +400,92 @@ static void guest_apply(void)
     }
 }
 
+/* the guest: the title's bits about racers 2..5 on its host peer, taken
+ * (and cleared) into events; each goes in the next 5 event datagrams */
+static void guest_events(void)
+{
+    static const uint8_t type_of[5] = { 0, 1, 2, 3, 4 };    /* bit k: type k (README "SR5") */
+    uint8_t d[16 + EV_MAX * 8];
+    int i, b, k, n = 0;
+    for (i = 2; i < 6; i++) {
+        for (b = 0; b < 2; b++) {
+            uint32_t at = s_host_p + (b ? 0x4D8Du : 0x4D93u) + (uint32_t)i;   /* 0x4D93 I did it to i; 0x4D8D i did it to me */
+            uint8_t v = MEM8(at);
+            int t;
+            if (!v)
+                continue;
+            MEM8(at) = 0;
+            for (t = 0; t < 5; t++)
+                if (v & (1u << t)) {
+                    for (k = 0; k < EV_MAX && s_ev[k].sends > 0; k++)
+                        ;
+                    if (k == EV_MAX)
+                        continue;
+                    s_ev[k].id = ++s_ev_id;
+                    s_ev[k].racer = (uint8_t)i;
+                    s_ev[k].type = type_of[t];
+                    s_ev[k].didit = (uint8_t)(b ? 0 : 1);
+                    s_ev[k].sends = 5;
+                    xnet_hle_log("[SYNC] guest: event %u: type %u, racer %d, %s", s_ev[k].id, s_ev[k].type, i,
+                                 b ? "it did it to me" : "I did it to it");
+                }
+        }
+    }
+    memset(d, 0, sizeof d);
+    memcpy(d, "TKAI", 4);
+    d[4] = 2;
+    d[6] = 3;
+    for (k = 0; k < EV_MAX; k++)
+        if (s_ev[k].sends > 0) {
+            uint8_t *e = d + 16 + n * 8;
+            memcpy(e, &s_ev[k].id, 4);
+            e[4] = s_ev[k].racer;
+            e[5] = s_ev[k].type;
+            e[6] = s_ev[k].didit;
+            s_ev[k].sends--;
+            n++;
+        }
+    d[5] = (uint8_t)n;
+    if (n && bo3_link_send(d, 16 + n * 8))
+        s_ev_sent++;
+}
+
+/* the host: each new event through the title's 0x102B70(P = the guest, the
+ * decoded state): +0x2C type, +0x28 racer, +0x24 the guest did it; the
+ * event bytes +0x17..+0x1A none; +0xC keeps P + 0x4D9D */
+static void host_events(void)
+{
+    static uint32_t seen_n;
+    uint32_t P = other_player();
+    while (seen_n != s_ev_in_n) {
+        uint32_t slot = seen_n % 64u, id = s_ev_in_id[slot], st, args[2];
+        int k, dup = 0;
+        uint8_t racer = s_ev_in[slot][0], type = s_ev_in[slot][1], didit = s_ev_in[slot][2];
+        seen_n++;
+        for (k = 0; k < s_ev_ndone; k++)
+            dup |= s_ev_done[k] == id;
+        if (dup || !P || racer < 2 || racer > 5 || type > 4)
+            continue;
+        s_ev_done[s_ev_ndone % 64] = id;
+        if (s_ev_ndone < 64)
+            s_ev_ndone++;
+        if (!s_scratch && !(s_scratch = title_alloc(0x100u)))
+            return;
+        st = s_scratch + 0xC0u;
+        memset((void *)XBOX_PTR(st), 0, 0x40u);
+        MEM8(st + 0x0Cu) = MEM8(P + 0x4D9Du);
+        MEM8(st + 0x24u) = didit;
+        MEM32(st + 0x28u) = racer;
+        MEM32(st + 0x2Cu) = type;
+        args[0] = P;
+        args[1] = st;
+        call_regs(sub_00102B70, 0, 0, 0, args, 2);
+        s_ev_applied++;
+        xnet_hle_log("[SYNC] host: event %u applied: type %u, racer %u, %s", id, type, racer,
+                     didit ? "the guest did it to it" : "it did it to the guest");
+    }
+}
+
 void bo3_sync_flip(void)
 {
     static unsigned long long next, next_log;
@@ -375,8 +493,12 @@ void bo3_sync_flip(void)
     struct timespec ts;
     if (s_role == 0 || !g_xbox_mem_offset)
         return;
-    if (s_role == 2 && s_npx)
+    if (s_role == 2 && s_npx) {
         guest_apply();
+        guest_events();
+    }
+    if (s_role == 1)
+        host_events();
     clock_gettime(CLOCK_MONOTONIC, &ts);
     now = (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
     if (s_role == 1 && MEM32(P1_PHASE) >= 1u && MEM32(P1_PHASE) <= 3u && now >= next) {
@@ -388,8 +510,8 @@ void bo3_sync_flip(void)
         if (s_sent || s_got || s_applied) {
             int k;
             char line[300];
-            int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld",
-                             s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied);
+            int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld, events sent %ld applied %ld",
+                             s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied, s_ev_sent, s_ev_applied);
             for (k = 0; k < s_npx && o < (int)sizeof line - 60; k++) {
                 uint32_t veh = MEM32(s_px[k].pp + 0x6F4u), m = ok_va(veh) ? MEM32(veh + 0x204u) : 0;
                 if (ok_va(m))
