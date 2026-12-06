@@ -61,6 +61,8 @@ void bo3_coopwt_end(const char *why);
 int  bo3_coopwt_career(int *event, int *type, uint64_t *stage_key);
 /* this copy is the co-op game's host */
 int  bo3_coopwt_host(void);
+/* the race id of the host's PICK (both copies) */
+unsigned bo3_coopwt_race(void);
 /* the race's rivals (phase 2, synced rivals): how many, their car keys and
  * colours (the host's as it chose them, the guest's as they came) */
 int  bo3_coopwt_rivals(const uint64_t **keys, const uint8_t **colours);

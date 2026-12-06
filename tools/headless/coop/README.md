@@ -549,3 +549,152 @@ host (the guest's career object answers it with nothing) or keep the proxies
 out of that array. Worth checking: what [0x73A4D0] (humans) is in co-op on
 each copy (it sets the 5 s or 5 s per pair spacing) and which human each AI
 targets ([AI + 0x2440] + 0x1554).
+
+## Phase 3: takedowns judged by the victim's owner (plan and code, 2026-12-06)
+
+Static reading (PAL text.asm + default.xbe) and code on branch
+claude/project-thread-9gkpqi, not run yet. Switch: TAKEDAWN_COOP_SYNC=1 as
+phase 2 (nothing changes without it, nor in a plain online race).
+
+### How the title does it (two humans)
+
+- Crash ownership is already the title's: the collision table 0x39B170
+  (`[class a * 7 + class b]`, class from 0x10FF20: 0 a local car, 1 a
+  network car) has row 1 all zero, so a network car never crashes from a
+  contact on this copy; its crash comes from its owner's record (SR4).
+- Each copy runs the whole judge for every racer: at a crash, 0x197A50 ->
+  **0x197730** (clears the victim's S+0x506 "taken down" = R+0x15D6, then
+  puts a pending entry on each attacker's S+0x4D8[victim] from: its contact
+  timer S+0x528 / slam aggressor R+0x1684, the victim's "last hit by"
+  R+0x16BC within 0x3F7734 s, or the crasher's aftertouch, local human only,
+  which sets S+0x4F0[victim] = 1 for an immediate credit); every frame
+  **0x197340** credits a pending entry after 1.0 s (0x3F7730) or at once
+  for aftertouch through **0x199160** (call 0x1973C1, return 0x1973C6).
+- 0x199160 Score::Takedown(esi attacker S, edi victim R): no if R+0x15D6;
+  sets +0x15D6, +0x15DC = attacker, S+0x68 count, S+0x500 time, S+0x4D4;
+  award / banner 0x1997D0(S+0x124); the stage mode's +0x5C(victim, attacker)
+  (Race 0x274E0 boost; Road Rage 0x25F30); revenge +0x5B9 / +0x1689; an AI
+  victim's +0x240C.
+- After a credit 0x197340 raises the title's flag for the other copy only
+  between a local human and a network racer: victim kind 0, attacker kind 2
+  -> 0x1906D0 (P+0x4D8D[attacker] bit 0); victim kind 2, attacker kind 0 ->
+  0x190700 (P+0x4D93[victim] bit 0). Hits do the same: slam 0x197EE0
+  (0x198CA0 award, which also sets the victim's last-hit-by; bits 1/2 by
+  bl), shunt 0x198020 (0x198AA0; bit 3), contact 0x1981A0 (bit 4). The
+  record carries one flag, only for the receiver's own racer (0x104600);
+  the receiver applies it in **0x102B70(P, state)**, jump table 0x102E98:
+  type 0 0x199160, 1 0x197980 (al 0), 2 0x197980 (al 1), 3 0x1979D0, 4
+  0x197A20; +0x24 set: P's racer (P+0x6F0) did it to racer +0x28, else racer
+  +0x28 did it to P's racer.
+- So two humans are judged twice, once per copy, and the first credit wins
+  (+0x15D6). With 4 AI and two partial views of the contacts, the copies can
+  credit different attackers for the same crash.
+
+### The rule
+
+The owner of the victim judges, with the title's own judge; the other copy
+applies the verdict with the title's own 0x102B70. Owners: host racer 0 and
+AI 2..5, guest racer 1 (racer indexes are the same on both copies). On each
+copy a racer the other copy owns is kind 2 (the guest's proxies and the host
+car on the guest; the guest car on the host), so the rule is "a local credit
+(from 0x197340) on a kind-2 victim is skipped": 0x199160 returns 0, as for a
+racer already taken down, and 0x197340 clears the pending entry. Exception,
+as the title has it: the crasher's aftertouch (S+0x4F0[victim] with a local
+human attacker) is judged by the crasher's copy, which alone sees it; its
+verdict goes to the victim's owner.
+
+The owner's verdict goes to the other copy for every pair but the two humans
+(the title's record already carries those). Its contacts too: each copy
+reports the hits its own car made on a car the other copy owns, so the
+owner's judge has both views, as the title does for two humans.
+
+| pair (attacker on victim) | judged on | carried by |
+|---|---|---|
+| host on guest, guest on host | the victim's copy | the title's record (rec+0x2D), unchanged |
+| guest on AI k | host (AI k crashes there) | verdict host -> guest |
+| AI k on guest | guest | verdict guest -> host |
+| host on AI k, AI on host, AI j on AI k | host | verdict host -> guest |
+| guest's aftertouch on AI k | guest | verdict guest -> host |
+| hits: guest on AI k, AI k on guest (guest's view) | - | the title's flags on the host P, read by the guest |
+| hits: AI k on guest (host's view) | - | wrappers on 0x197EE0 / 0x198020 / 0x1981A0, host -> guest |
+
+Applying an event (type, attacker a, victim v) on the receiving copy:
+P = the P of v when this copy does not own v (verdicts; +0x24 = 0, racer =
+a), else the P of a (+0x24 = 1, racer = v). P of the host car on the guest is
+the host's P, of AI k the proxy's own copy of it (pp, pp+0x6F0 = the proxy's
+network driver), of the guest car on the host the guest's P. 0x102B70 then
+runs 0x199160 (count, boost through the stage mode's +0x5C, banner, revenge)
+or the slam / shunt / contact functions, as for a human.
+
+### Transport: events on the race link, acked
+
+Not the VK_COOP side channel: it carries one message at a time at 5 Hz, and
+a takedown must land in the next frames. Events ride TKAI datagrams (version
+2, kind 3) on the race link (SR1), both ways: 8 the sender's cumulative ack,
+12 the race id (PICK's: an old race's datagram is dropped), then 8 bytes an
+event (id, type, attacker, victim). Every 50 ms each copy sends its unacked
+events (up to 16) with its ack, and an ack-only datagram for a second after
+it took one. The receiver applies only the next id: each event exactly once,
+in order. An event unacked for 3 s is logged; a full queue (32) is logged
+and the event dropped. Repeated hits are kept to one per 250 ms per pair.
+
+### Code (coopsync.c, recomp_manual_pal.c)
+
+- bo3_sync_takedown wraps 0x199160 (the trace still counts it): the skip,
+  the aftertouch exception, ev_push of a verdict.
+- bo3_sync_slam / bo3_sync_shunt / bo3_sync_contact wrap 0x197EE0 /
+  0x198020 / 0x1981A0: on the host, a hit counted (al 1) by an AI (kind 1)
+  on the guest (kind 2) -> ev_push. **0x197EE0 and 0x198020 are new
+  wrappers: regen.sh before the build.**
+- guest_hits (was guest_events): the title's bits 1-4 about racers 2..5 on
+  the host P; bit 0 is cleared (the verdicts carry takedowns now).
+- ev_flip / ev_apply: the queue, acks, and 0x102B70 with the right P; each
+  verdict is logged "applied" or "NOT applied" (the victim's +0x15D6 already
+  set by another attacker: the copies disagree).
+- bo3_coopwt_race(): the PICK's race id.
+- Log: `[SYNC] host|guest: takedown racer a on racer v judged here` /
+  `judged by the owner of racer v, not here` / `event n out` / `takedown
+  applied` / `NOT applied`, and the 5 s line (events out, acked, in,
+  takedowns judged, left to the owner, verdicts applied / refused).
+
+### Test switch and runs
+
+TAKEDAWN_COOP_TEST_TD=s (not in release builds), on either copy, once a
+race, from s seconds of racing: the first car within 120 units gets the
+title's last-hit-by (0x197A20) and the title's crash (0x10DFD0, no info).
+On the host: the nearest AI, hit by the guest's car. On the guest: its own
+car, hit by the nearest proxy.
+
+1. Forced, guest on AI: host TAKEDAWN_COOP_TEST_TD=20. Pass: host "judged
+   here" racer 1 on k about 1 s after the crash; guest "takedown applied"
+   (the guest's score S+0x68 up by 1, the banner in the video, boost); no "judged here" for that crash on the guest (its own
+   judge "not here"); acked within 200 ms.
+2. Forced, AI on guest: guest TAKEDAWN_COOP_TEST_TD=20. Pass: guest judges
+   k on 1, host applies (the AI's S+0x68 +1); the host's own judge "not here".
+3. Natural (plan "Phase 3, natural"): 3 races, autopilot near the pack, both
+   copies: every takedown judged once and applied once; "NOT applied" 0;
+   each racer's takedown count (S+0x68) equal on both copies at the finish.
+4. Two humans, regression: a ram between the humans still credits once on
+   each copy (the record's flag), now judged on the victim's copy only.
+
+### Open (to dig, not to settle)
+
+- Aftertouch by the guest on an AI: the host judged nothing (it cannot see
+  aftertouch on a network car), so it applies the guest's verdict; if the
+  host's own judge credited another attacker first, "NOT applied" says so.
+  The title has no undo; measure how often in run 3.
+- Road Rage: its +0x5C (0x25F30) counts a takedown for 0x261C0 only for
+  victim kind 1 and attacker kind 0, and 0x261C0 also moves the targets
+  (R+0x16C8, 0x73A4B4). On the guest the proxies are kind 2, on the host the
+  guest is: neither copy counts the guest's Road Rage takedowns. Proposed:
+  the RR targets live on the host (its AI), the host runs 0x261C0's target
+  part for the guest's verdicts too, and the guest's count runs 0x261C0
+  for proxies through a wrapper on 0x25F30 (a proxy's racer is the network
+  class: check +0x16C8 / +0x10D8 / +0x1144 there before using them).
+- 0x197560 (from 0x1938F0, the score's frame): crashes an AI (kind 1) as a
+  score event's result (S+0x5E0, a chain S+0x5D5 / +0x5D7). On the guest
+  it never fires on a proxy (kind 2); to identify which feature it is and
+  route it to the host.
+- A verdict that lands after the proxy's next crash began (0x197730 clears
+  +0x15D6 at each crash) is credited to the new crash; needs a crash longer
+  than the 1 s wait + one-way delay, so rare; the log shows it.

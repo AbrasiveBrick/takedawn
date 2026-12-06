@@ -284,9 +284,19 @@ extern void sub_00102B70_gen(void);
 extern void sub_00101610_gen(void);
 extern void sub_0010F6A0_gen(void);
 void sub_0010E050(void) { bo3_trace_call(0, sub_0010E050_gen); }   /* region: PAL only */
-void sub_001981A0(void) { bo3_trace_call(1, sub_001981A0_gen); }   /* region: PAL only */
+/* synced rivals phase 3 (../coopsync.c): the victim's owner judges a
+ * takedown; the host's AI hits on the guest go to it. They call the trace. */
+extern void bo3_sync_takedown(void (*gen)(void));
+extern void bo3_sync_slam(void (*gen)(void));
+extern void bo3_sync_shunt(void (*gen)(void));
+extern void bo3_sync_contact(void (*gen)(void));
+extern void sub_00197EE0_gen(void);
+extern void sub_00198020_gen(void);
+void sub_001981A0(void) { bo3_sync_contact(sub_001981A0_gen); }   /* region: PAL only */
+void sub_00197EE0(void) { bo3_sync_slam(sub_00197EE0_gen); }   /* region: PAL only */
+void sub_00198020(void) { bo3_sync_shunt(sub_00198020_gen); }   /* region: PAL only */
 void sub_00197730(void) { bo3_trace_call(2, sub_00197730_gen); }   /* region: PAL only */
-void sub_00199160(void) { bo3_trace_call(3, sub_00199160_gen); }   /* region: PAL only */
+void sub_00199160(void) { bo3_sync_takedown(sub_00199160_gen); }   /* region: PAL only */
 void sub_00102B70(void) { bo3_trace_call(4, sub_00102B70_gen); }   /* region: PAL only */
 void sub_00101610(void) { bo3_trace_call(5, sub_00101610_gen); }   /* region: PAL only */
 void sub_0010F6A0(void) { bo3_trace_call(6, sub_0010F6A0_gen); }   /* region: PAL only */
