@@ -527,6 +527,10 @@ int bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap)
 
 int bo3_coopwt_host(void) { return s_on && s_host; }
 
+/* the race id of the host's PICK, the same on both copies (coopsync.c's
+ * event datagrams carry it: an old race's are dropped) */
+unsigned bo3_coopwt_race(void) { return s_peer.race; }
+
 int bo3_coopwt_rivals(const uint64_t **keys, const uint8_t **colours)
 {
     if (!s_on || s_peer.partner != CP_COOP)
