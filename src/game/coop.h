@@ -88,8 +88,9 @@ int  bo3_coop_apply(int old, int team);
 
 /* ---- the messages ---- */
 
-enum { CM_HELLO = 1, CM_PICK = 2, CM_MEDAL = 3, CM_ACK = 4, CM_RIVAL = 5 };
+enum { CM_HELLO = 1, CM_PICK = 2, CM_MEDAL = 3, CM_ACK = 4, CM_RIVAL = 5, CM_RESULT = 6 };
 #define COOP_RIVALS 4       /* the host's rivals a race carries (racers 2..5) */
+#define COOP_RACERS 6       /* racer 0 the host, 1 the guest, 2..5 the host's rivals */
 
 typedef struct {
     int type;               /* CM_* */
@@ -105,6 +106,9 @@ typedef struct {
     uint8_t index, count;   /* RIVAL (and an ACK of one: index) */
     uint8_t colour;         /* RIVAL */
     uint64_t car_key;       /* RIVAL */
+    uint8_t seq;            /* RESULT (and an ACK of one: index) */
+    uint8_t final;          /* RESULT: bit r, racer r's place is final */
+    uint8_t place[COOP_RACERS]; /* RESULT: 1-based, 0 not yet */
 } coop_msg;
 
 /* COOP_DATA bytes, zero past the fields */
@@ -126,6 +130,7 @@ enum {
     CE_LATE,        /* a MEDAL after the fallback raised the team medal */
     CE_STALE,       /* an old race id: ignored */
     CE_IGNORED,     /* well-formed but out of place */
+    CE_RESULT,      /* a guest has new places from the host (p->res_place) */
     CE_BAD          /* not a co-op message, or malformed */
 };
 
@@ -160,6 +165,17 @@ typedef struct {
     uint64_t riv_key[COOP_RIVALS];
     uint8_t riv_colour[COOP_RIVALS];
 
+    /* phase 4: the race's one result. The host referees (coop_board) and
+     * sends every place once final, in a RESULT of its own resent until its
+     * ACK (the out slot above stays the PICK / RIVAL / MEDAL one); the guest
+     * keeps the newest */
+    int res_live;
+    coop_msg res;
+    unsigned long long res_ms;
+    uint8_t res_place[COOP_RACERS];
+    uint8_t res_final;
+    int res_got;            /* the guest had a RESULT of this race */
+
     coop_clock_fn clock;
     coop_send_fn send;
     void *ctx;
@@ -186,10 +202,45 @@ int  bo3_coop_race_start(coop_peer *p);
 /* our finish with our own medal (from RACING): the MEDAL goes out. CE_DONE
  * when the partner's was already in, CE_NONE waiting, CE_IGNORED not racing */
 int  bo3_coop_finish(coop_peer *p, int medal);
+/* the host: the race's places so far (place[r] 1-based, bit r of final set
+ * when final); a RESULT goes out when they changed. 1 when sent */
+int  bo3_coop_result(coop_peer *p, const uint8_t place[COOP_RACERS], uint8_t final);
 /* one received packet: CE_* */
 int  bo3_coop_recv(coop_peer *p, const uint8_t *d, int len);
 /* each frame: resends and timeouts; CE_* */
 int  bo3_coop_tick(coop_peer *p);
+
+/* ---- the race's one result (phase 4, synced rivals) ----
+ * Each car's finish time is stamped by its owner on its own race clock from
+ * the shared start (the career's score object +0xC, frozen in the result at
+ * racer + 0x16D0 + 0xC). The host referees: racer X's place is final once no
+ * other racer can still finish ahead of it, i.e. every other racer has
+ * finished, or its owner's clock (its unfinished racers' race time) has passed
+ * X's time, or its owner left the race. Then place = 1 + the finished racers
+ * ahead: a normal finish (type 1) before any other, then by time, then by
+ * racer index. */
+#define COOP_OWNERS 2
+typedef struct {
+    int n;
+    uint8_t owner[COOP_RACERS];     /* 0 the host, 1 the guest */
+    uint8_t fin[COOP_RACERS];       /* finished */
+    uint8_t normal[COOP_RACERS];    /* finished the normal way (type 1) */
+    float t[COOP_RACERS];           /* its owner's finish time */
+    float mark[COOP_OWNERS];        /* the owner's race clock: its unfinished racers are past it */
+    uint8_t gone[COOP_OWNERS];      /* the owner left: its unfinished racers never finish */
+    uint8_t place[COOP_RACERS];     /* 1-based once final, else 0 */
+    uint8_t final;                  /* bit r: racer r's place is final */
+} coop_board;
+
+void bo3_board_begin(coop_board *b, int n, const uint8_t owner[]);
+/* racer r finished at its owner's time t; normal 0 for the career's other
+ * ends (out of time, wrecked: types 2..6). A second call is ignored */
+void bo3_board_finish(coop_board *b, int r, float t, int normal);
+/* the owner's race clock now (never goes back) */
+void bo3_board_mark(coop_board *b, int owner, float t);
+void bo3_board_gone(coop_board *b, int owner);
+/* the places that became final: their bits */
+int  bo3_board_settle(coop_board *b);
 
 #ifndef COOP_PURE_ONLY
 

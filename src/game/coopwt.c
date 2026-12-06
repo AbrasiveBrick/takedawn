@@ -335,6 +335,8 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
 }
 
 extern int bo3_sync_on(void);
+extern int bo3_res_on(void);
+extern int bo3_res_place(void);
 extern int bo3_sync_rivals(uint64_t stage_key, uint64_t *keys, uint8_t *colours, int max);
 extern int bo3_vote_track_of(uint32_t lo, uint32_t hi);
 #define CW_ROWS 3                   /* the vote's rows (VOTE_TRACKS) */
@@ -474,6 +476,20 @@ void bo3_coopwt_flip(void)
         const coop_event_info *e = bo3_coop_find(s_tab, s_ntab > 0 ? s_ntab : 0, s_peer.pick.event);
         int place = (int16_t)CW_M16(CW_CAR1 + CW_CAR_PLACE), medal;
         int td = (int)CW_M32(CW_CAR1 + CW_CAR_TAKEDOWNS);
+        if (bo3_res_on() && (!e || e->type == COOP_RACE)) {
+            /* phase 4: the race's one result (coopresult.c): the place the
+             * host's referee settled, already in the career's own result */
+            int shared = bo3_res_place();
+            if (shared == 0)
+                return;                 /* not final yet */
+            if (shared < 0) {
+                s_finished = 1;
+                s_started = 0;
+                CW_LOG("the host left mid-race: no medal for event %u", s_peer.pick.event);
+                return;
+            }
+            place = shared;
+        }
         s_finished = 1;
         s_started = 0;
         if (e && e->type == COOP_ROADRAGE) {
@@ -530,6 +546,28 @@ int bo3_coopwt_host(void) { return s_on && s_host; }
 /* the race id of the host's PICK, the same on both copies (coopsync.c's
  * event datagrams carry it: an old race's are dropped) */
 unsigned bo3_coopwt_race(void) { return s_peer.race; }
+/* phase 4 (coopresult.c): the host's places to the guest (RESULT) */
+int bo3_coopwt_result_send(const uint8_t *place, uint8_t final)
+{
+    if (!s_on || !s_host || s_peer.partner != CP_COOP)
+        return 0;
+    if (bo3_coop_result(&s_peer, place, final)) {
+        CW_LOG("host: RESULT %u of race %u: final %02x, places %u %u %u %u %u %u", s_peer.res.seq, s_peer.race, final,
+               place[0], place[1], place[2], place[3], place[4], place[5]);
+        return 1;
+    }
+    return 0;
+}
+
+/* the guest: the places the host sent for this race; 1 when any */
+int bo3_coopwt_result_get(uint8_t *place, uint8_t *final)
+{
+    if (!s_on || s_host || s_peer.partner != CP_COOP || !s_peer.res_got)
+        return 0;
+    memcpy(place, s_peer.res_place, COOP_RACERS);
+    *final = s_peer.res_final;
+    return 1;
+}
 
 int bo3_coopwt_rivals(const uint64_t **keys, const uint8_t **colours)
 {

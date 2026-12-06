@@ -208,6 +208,8 @@ static uint32_t title_alloc(uint32_t size)
 }
 
 static void flow_trace_install(void);
+extern int bo3_res_hold(void);          /* phase 4 (coopresult.c) */
+extern void bo3_res_hold_frame(void);
 
 /* ---- the event's career context (co-op): what the career's own rules and
  * medal read. [0x463F28] the current event's record (the World Tour event
@@ -475,6 +477,23 @@ static void slot_call(uint32_t slot)
             }
             s_go_done = 1;
         }
+    }
+    if (slot == 2u && s_cur == M_RACE && sec && s_released && how != 'o' && prim == s_prim &&
+        MEM32(prim + 0x40u) == 2u && bo3_res_hold()) {
+        /* phase 4 (coopresult.c): the local human has finished, its shared
+         * place is not in yet. The career Race's update would run its
+         * results now (0x248D0: every local player finished -> state 3,
+         * 0x62170, the results screen); until the place is in, only each
+         * racer's score update (its own last loop) and the online session's
+         * tick run */
+        bo3_res_hold_frame();
+        session_tick();
+        s_cnt[slot]++;
+        s_cnt_sec[slot]++;
+        seen(slot, from, 0, 'h');
+        g_eax = 0;
+        g_esp = sp + 4u + ab;
+        return;
     }
     if (how != 'o' && pvt)
         call_method(MEM32(pvt + 4u * slot), prim, sp, ab, &a, &d);

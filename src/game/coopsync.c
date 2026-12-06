@@ -85,6 +85,8 @@ static volatile long s_ev_sent, s_ev_applied, s_ev_old, s_td_skipped, s_td_judge
 static unsigned long long s_hit_last[5][6][6];      /* a repeated hit, at most every 250 ms */
 extern void sub_00102B70(void);
 extern void bo3_trace_call(int id, void (*gen)(void));   /* cooptrace.c: counts, then runs it */
+extern int bo3_res_take(const void *buf, int len);
+extern void bo3_res_begin(int role);
 static unsigned s_named_host;           /* the host's rivals whose names were logged */         /* each racer's last crash state logged */
 
 static unsigned long long wall_ms(void)
@@ -205,6 +207,7 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
     s_npx = 0;
     memset((void *)s_rx_seq, 0, sizeof s_rx_seq);
     memset((void *)s_rx_done, 0, sizeof s_rx_done);
+    bo3_res_begin(host ? 1 : 2);        /* phase 4 (coopresult.c); off without the switch */
     if (!bo3_sync_on())
         return;
     /* phase 3's events: a new race, new ids (the network thread drops the
@@ -280,6 +283,8 @@ int bo3_sync_take(const void *buf, int len)
     uint32_t seq;
     if (len < 16)
         return 1;
+    if (b[6] == 4 || b[6] == 5)
+        return bo3_res_take(buf, len);  /* phase 4: results (coopresult.c) */
     if (b[6] == 3) {
         /* events: 8 the sender's cumulative ack, 12 the race id; each 8 bytes:
          * id 4, type, attacker, victim (racer indexes, the same on both copies) */
