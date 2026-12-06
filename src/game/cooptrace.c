@@ -24,7 +24,8 @@
 static const char *const k_name[] = {
     "0x10E050 crash", "0x1981A0 contact", "0x197730 pending takedown", "0x199160 Score::Takedown",
     "0x102B70 record events", "0x101610 apply record", "0x10F6A0 network car update",
-    "0x115070 respawn", "0x25C60 Road Rage +0x4C",
+    "0x115070 respawn", "0x25C60 Road Rage +0x4C", "0x1906D0 flag: racer did it to me",
+    "0x190700 flag: I did it to racer",
 };
 #define TR_N ((int)(sizeof k_name / sizeof k_name[0]))
 static int s_on = -1;

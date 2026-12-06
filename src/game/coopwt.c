@@ -543,6 +543,9 @@ int bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap)
 
 int bo3_coopwt_host(void) { return s_on && s_host; }
 
+/* the race id of the host's PICK, the same on both copies (coopsync.c's
+ * event datagrams carry it: an old race's are dropped) */
+unsigned bo3_coopwt_race(void) { return s_peer.race; }
 /* phase 4 (coopresult.c): the host's places to the guest (RESULT) */
 int bo3_coopwt_result_send(const uint8_t *place, uint8_t final)
 {
@@ -565,10 +568,6 @@ int bo3_coopwt_result_get(uint8_t *place, uint8_t *final)
     *final = s_peer.res_final;
     return 1;
 }
-
-/* the race id of the host's PICK, the same on both copies (coopsync.c's
- * event datagrams carry it: an old race's are dropped) */
-unsigned bo3_coopwt_race(void) { return s_peer.race; }
 
 int bo3_coopwt_rivals(const uint64_t **keys, const uint8_t **colours)
 {
