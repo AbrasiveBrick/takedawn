@@ -16,7 +16,10 @@ for i in $(seq 1 "$downs"); do press down:200 40; done
 burst wt_pick 10 2; wait_flip "$BURST_F0"; wait_flips 30; collect_bursts
 press a:400 300                             # the event
 burst wt_car 30 2; wait_flip "$BURST_F0"; wait_flips 60; collect_bursts
-press a:400 0                               # the car
+wait_flips 150
+press a:400 150                             # the car (again if the page was not ready)
+grep -aq 'cars step' "$D/log.txt" || press a:400 150
+grep -aq 'cars step' "$D/log.txt" || press a:400 0
 wait_game 'cars step' 600
 note "racing"
 burst race 120 8
