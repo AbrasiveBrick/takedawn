@@ -112,7 +112,8 @@ static int min_len(int type)
     case CM_HELLO: return 5 + COOP_BITMAP;
     case CM_PICK:  return 16;
     case CM_MEDAL: return 6;
-    case CM_ACK:   return 5;
+    case CM_ACK:   return 6;
+    case CM_RIVAL: return 16;
     default:       return 0;
     }
 }
@@ -143,6 +144,14 @@ void bo3_coop_pack(const coop_msg *m, uint8_t d[COOP_DATA])
         break;
     case CM_ACK:
         d[4] = m->acked;
+        d[5] = m->index;
+        break;
+    case CM_RIVAL:
+        d[4] = m->index;
+        d[5] = m->count;
+        d[6] = m->colour;
+        for (i = 0; i < 8; i++)
+            d[8 + i] = (uint8_t)(m->car_key >> (8 * i));
         break;
     }
 }
@@ -182,7 +191,17 @@ int bo3_coop_parse(const uint8_t *d, int len, coop_msg *m)
         break;
     case CM_ACK:
         r.acked = d[4];
-        if (r.acked != CM_HELLO && r.acked != CM_PICK && r.acked != CM_MEDAL)
+        r.index = d[5];
+        if (r.acked != CM_HELLO && r.acked != CM_PICK && r.acked != CM_MEDAL && r.acked != CM_RIVAL)
+            return 0;
+        break;
+    case CM_RIVAL:
+        r.index = d[4];
+        r.count = d[5];
+        r.colour = d[6];
+        for (i = 0; i < 8; i++)
+            r.car_key |= (uint64_t)d[8 + i] << (8 * i);
+        if (!r.race || r.index >= COOP_RIVALS || !r.count || r.count > COOP_RIVALS || r.index >= r.count)
             return 0;
         break;
     }
@@ -218,14 +237,33 @@ static void queue(coop_peer *p, const coop_msg *m)
     send_out(p);
 }
 
-static void ack(coop_peer *p, int type, uint16_t race)
+static void ack_i(coop_peer *p, int type, uint16_t race, uint8_t index)
 {
     coop_msg a;
     memset(&a, 0, sizeof a);
     a.type = CM_ACK;
     a.acked = (uint8_t)type;
     a.race = race;
+    a.index = index;
     put(p, &a);
+}
+
+static void ack(coop_peer *p, int type, uint16_t race) { ack_i(p, type, race, 0); }
+
+/* the next RIVAL of the host's, when the slot is free */
+static void rival_next(coop_peer *p)
+{
+    coop_msg m;
+    if (!p->host || p->out_live || p->riv_next >= p->nriv || !p->race)
+        return;
+    memset(&m, 0, sizeof m);
+    m.type = CM_RIVAL;
+    m.race = p->race;
+    m.index = (uint8_t)p->riv_next;
+    m.count = (uint8_t)p->nriv;
+    m.colour = p->riv_colour[p->riv_next];
+    m.car_key = p->riv_key[p->riv_next];
+    queue(p, &m);
 }
 
 static void go_old(coop_peer *p)
@@ -247,6 +285,7 @@ static int check_ready(coop_peer *p)
 
 static void new_race(coop_peer *p, const coop_msg *pick)
 {
+    p->nriv = p->riv_next = p->riv_got = 0;
     p->race = pick->race;
     p->pick = *pick;
     p->mine = COOP_NONE;
@@ -322,11 +361,31 @@ int bo3_coop_pick(coop_peer *p, const coop_event_info *e)
     return 1;
 }
 
+void bo3_coop_set_rivals(coop_peer *p, const uint64_t *keys, const uint8_t *colours, int n)
+{
+    int k;
+    if (n < 0)
+        n = 0;
+    if (n > COOP_RIVALS)
+        n = COOP_RIVALS;
+    p->nriv = n;
+    p->riv_next = 0;
+    for (k = 0; k < n; k++) {
+        p->riv_key[k] = keys[k];
+        p->riv_colour[k] = colours[k];
+    }
+    rival_next(p);
+}
+
 int bo3_coop_pick_ready(const coop_peer *p)
 {
     if (p->phase != CS_PICKED)
         return 0;
-    return !p->host || !(p->out_live && p->out.type == CM_PICK);
+    if (!p->host)
+        return 1;
+    if (p->out_live && (p->out.type == CM_PICK || p->out.type == CM_RIVAL))
+        return 0;
+    return p->riv_next >= p->nriv;      /* every rival acked */
 }
 
 int bo3_coop_race_start(coop_peer *p)
@@ -420,11 +479,16 @@ int bo3_coop_recv(coop_peer *p, const uint8_t *d, int len)
             return CE_IGNORED;
         if (m.acked != CM_HELLO && m.race != p->out.race)
             return race_cmp(p, m.race) < 0 ? CE_STALE : CE_IGNORED;
+        if (m.acked == CM_RIVAL && m.index != p->out.index)
+            return CE_IGNORED;          /* an older RIVAL's */
         p->out_live = 0;
         if (m.acked == CM_HELLO) {
             p->hello_acked = 1;
             return check_ready(p);
         }
+        if (m.acked == CM_RIVAL)
+            p->riv_next = m.index + 1;
+        rival_next(p);
         return CE_NONE;
     case CM_PICK:
         if (p->host || !p->got_hello)
@@ -446,6 +510,20 @@ int bo3_coop_recv(coop_peer *p, const uint8_t *d, int len)
         return CE_PICKED;
     case CM_MEDAL:
         return on_medal(p, &m);
+    case CM_RIVAL:
+        if (p->host || !p->race)
+            return CE_IGNORED;
+        c = race_cmp(p, m.race);
+        if (c < 0)
+            return CE_STALE;
+        if (c > 0)
+            return CE_IGNORED;          /* before its PICK: the host sends it again */
+        ack_i(p, CM_RIVAL, m.race, m.index);
+        p->nriv = m.count;
+        p->riv_key[m.index] = m.car_key;
+        p->riv_colour[m.index] = m.colour;
+        p->riv_got |= 1 << m.index;
+        return CE_NONE;
     }
     return CE_BAD;
 }

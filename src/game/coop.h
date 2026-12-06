@@ -88,7 +88,8 @@ int  bo3_coop_apply(int old, int team);
 
 /* ---- the messages ---- */
 
-enum { CM_HELLO = 1, CM_PICK = 2, CM_MEDAL = 3, CM_ACK = 4 };
+enum { CM_HELLO = 1, CM_PICK = 2, CM_MEDAL = 3, CM_ACK = 4, CM_RIVAL = 5 };
+#define COOP_RIVALS 4       /* the host's rivals a race carries (racers 2..5) */
 
 typedef struct {
     int type;               /* CM_* */
@@ -101,6 +102,9 @@ typedef struct {
     uint64_t track_key;     /* PICK */
     uint8_t medal;          /* MEDAL */
     uint8_t acked;          /* ACK: the CM_* it answers */
+    uint8_t index, count;   /* RIVAL (and an ACK of one: index) */
+    uint8_t colour;         /* RIVAL */
+    uint64_t car_key;       /* RIVAL */
 } coop_msg;
 
 /* COOP_DATA bytes, zero past the fields */
@@ -150,6 +154,11 @@ typedef struct {
     int mine, theirs;       /* medals, theirs -1 until it comes */
     int team;
     int fallback;           /* the team medal is ours alone: theirs never came */
+    /* the race's rivals (phase 2): the host sends them after the PICK, one
+     * RIVAL each, acked one by one; the guest keeps them */
+    int nriv, riv_next, riv_got;
+    uint64_t riv_key[COOP_RIVALS];
+    uint8_t riv_colour[COOP_RIVALS];
 
     coop_clock_fn clock;
     coop_send_fn send;
@@ -166,6 +175,9 @@ int  bo3_coop_common(const coop_peer *p, const coop_event_info table[], int n, i
  * events changed (the medal opened some), a HELLO with the new bitmap so the
  * host's next candidates are both careers' as they are now; 1 when sent */
 int  bo3_coop_reopen(coop_peer *p, const uint8_t open[COOP_BITMAP]);
+/* the host, after its pick: the race's rivals (n <= COOP_RIVALS), sent once
+ * the PICK is acked; the start waits for them (bo3_coop_pick_ready) */
+void bo3_coop_set_rivals(coop_peer *p, const uint64_t *keys, const uint8_t *colours, int n);
 int  bo3_coop_pick(coop_peer *p, const coop_event_info *e);
 /* the PICK is through: the host's was acked, the guest has one */
 int  bo3_coop_pick_ready(const coop_peer *p);

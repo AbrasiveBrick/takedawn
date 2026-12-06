@@ -58,7 +58,7 @@ void bo3_trace_flip(void);          /* tests: SR4 / SR5 (cooptrace.c) */
 void bo3_sr3_racers(uint32_t world); /* spike SR3 (coopsr3.c) */
 void bo3_sr3_flip(void);
 void bo3_sr6_flip(void);            /* spike SR6 (coopsr6.c) */
-void bo3_sync_racers(uint32_t world, int host, int rivals);   /* phase 2 (coopsync.c) */
+void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const uint64_t *keys, const uint8_t *colours);   /* phase 2 (coopsync.c) */
 void bo3_sync_flip(void);
 #include "languages.h"
 
@@ -1762,15 +1762,33 @@ void bo3_coop_racers(void (*gen)(void))
         gen();
         if ((int32_t)net > 0)
             bo3_sr3_racers(world);  /* spike SR3: TAKEDAWN_COOP_SR3 (coopsr3.c) */
-        if ((int32_t)net > 0 && bo3_coopwt_career(NULL, NULL, NULL))
-            bo3_sync_racers(world, bo3_coopwt_host(), 4);   /* phase 2: the guest's proxies (coopsync.c) */
+        if ((int32_t)net > 0 && bo3_coopwt_career(NULL, NULL, NULL)) {
+            /* phase 2: the guest's proxies, the host's rivals' cars (coopsync.c) */
+            const uint64_t *rk = NULL;
+            const uint8_t *rc = NULL;
+            int nr = bo3_coopwt_rivals(&rk, &rc);
+            bo3_sync_racers(world, desc, bo3_coopwt_host(), nr, rk, rc);
+        }
         return;
     }
     MEM32(desc + 0xACu) = (uint32_t)n;
-    for (k = 0; k < (uint32_t)n; k++) {
-        MEM32(desc + 0x20u + 8u * k) = MEM32(desc + 0x10u);
-        MEM32(desc + 0x24u + 8u * k) = MEM32(desc + 0x14u);
-        MEM8(desc + 0x80u + 4u * k) = (uint8_t)((k + 1u) & 7u);
+    {
+        /* synced rivals (phase 2): the event's own cars, as the host's career
+         * chose them (coopsync.c bo3_sync_rivals); v1: player 1's car */
+        const uint64_t *rk = NULL;
+        const uint8_t *rc = NULL;
+        int nr = bo3_coopwt_career(NULL, NULL, NULL) ? bo3_coopwt_rivals(&rk, &rc) : 0;
+        for (k = 0; k < (uint32_t)n; k++) {
+            if ((int)k < nr && rk && rk[k]) {
+                MEM32(desc + 0x20u + 8u * k) = (uint32_t)rk[k];
+                MEM32(desc + 0x24u + 8u * k) = (uint32_t)(rk[k] >> 32);
+                MEM8(desc + 0x80u + 4u * k) = rc[k];
+                continue;
+            }
+            MEM32(desc + 0x20u + 8u * k) = MEM32(desc + 0x10u);
+            MEM32(desc + 0x24u + 8u * k) = MEM32(desc + 0x14u);
+            MEM8(desc + 0x80u + 4u * k) = (uint8_t)((k + 1u) & 7u);
+        }
     }
     gen();
     c = MEM32(world + 0x12B79Cu);   /* region: not an address (world offsets) */
@@ -1782,6 +1800,6 @@ void bo3_coop_racers(void (*gen)(void))
     MEM32(world + 0x12B79Cu) = c;   /* region: not an address (world offsets) */
     MEM32(world + 0x12B7C4u) = k;   /* region: not an address (world offsets) */
     if (bo3_coopwt_career(NULL, NULL, NULL))
-        bo3_sync_racers(world, bo3_coopwt_host(), (int)k);  /* phase 2: the host's rivals (coopsync.c) */
+        bo3_sync_racers(world, desc, bo3_coopwt_host(), (int)k, NULL, NULL);  /* phase 2: the host's rivals (coopsync.c) */
     xnet_hle_log("[COOP] racers: %u network, %u AI, %u in all", net, k, c);
 }

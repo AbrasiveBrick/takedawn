@@ -250,6 +250,8 @@ static uint32_t career_record(uint64_t key)
     return 0;
 }
 
+uint32_t bo3_sr7_record(uint64_t key) { return career_record(key); }
+
 static void ctx_set(int id, uint64_t key)
 {
     uint32_t rec = career_record(key), stage;

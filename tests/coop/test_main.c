@@ -353,15 +353,16 @@ static void test_packets(void)
 
     /* short packets: one byte short of each type fails, the full length parses */
     {
-        static const int types[] = { CM_HELLO, CM_PICK, CM_MEDAL, CM_ACK };
-        static const int need[] = { 5 + COOP_BITMAP, 16, 6, 5 };
-        for (i = 0; i < 4; i++) {
+        static const int types[] = { CM_HELLO, CM_PICK, CM_MEDAL, CM_ACK, CM_RIVAL };
+        static const int need[] = { 5 + COOP_BITMAP, 16, 6, 6, 16 };
+        for (i = 0; i < 5; i++) {
             memset(&m, 0, sizeof m);
             m.type = types[i];
             m.version = COOP_VERSION;
             m.race = 9;
             m.event = 2;
             m.acked = CM_MEDAL;
+            m.count = 1;                            /* (a RIVAL: one of one) */
             bo3_coop_pack(&m, d);
             for (len = 0; len < need[i]; len++)
                 CHECK(!bo3_coop_parse(d, len, &r));
@@ -751,6 +752,56 @@ static void test_old_client(void)
     CHECK(bo3_coop_recv(&a, d, COOP_DATA) == CE_BAD && a.partner == CP_UNKNOWN);
 }
 
+/* phase 2: the host's rivals after the PICK, one RIVAL each, acked one by
+ * one; the start waits for all of them */
+static void test_rivals(void)
+{
+    coop_peer a, b;
+    uint64_t keys[3] = { 0x1111222233334444ull, 0x5555666677778888ull, 0x99990000AAAABBBBull };
+    uint8_t col[3] = { 1, 2, 3 };
+    uint8_t d[COOP_DATA];
+    coop_msg m;
+    int k;
+
+    pair(&a, &b);
+    CHECK(bo3_coop_pick(&a, &TABLE[0]));
+    bo3_coop_set_rivals(&a, keys, col, 3);
+    CHECK(a.out_live && a.out.type == CM_PICK);     /* the PICK first */
+    CHECK(!bo3_coop_pick_ready(&a));
+    CHECK(deliver(&b, &s_to_b) == CE_PICKED);
+    for (k = 0; k < 3; k++) {
+        deliver(&a, &s_to_a);                       /* the ACK: the next RIVAL goes */
+        CHECK(a.out_live && a.out.type == CM_RIVAL && a.out.index == k);
+        CHECK(!bo3_coop_pick_ready(&a));
+        deliver(&b, &s_to_b);
+        CHECK(b.riv_key[k] == keys[k] && b.riv_colour[k] == col[k]);
+    }
+    deliver(&a, &s_to_a);
+    CHECK(!a.out_live && bo3_coop_pick_ready(&a));
+    CHECK(b.nriv == 3 && b.riv_got == 7);
+    CHECK(bo3_coop_race_start(&a) && bo3_coop_race_start(&b));
+
+    /* the packets */
+    memset(&m, 0, sizeof m);
+    m.type = CM_RIVAL; m.race = 7; m.index = 3; m.count = 4; m.colour = 5; m.car_key = keys[2];
+    bo3_coop_pack(&m, d);
+    CHECK(bo3_coop_parse(d, COOP_DATA, &m) && m.index == 3 && m.count == 4 && m.colour == 5 && m.car_key == keys[2]);
+    m.index = 4;                                    /* past the count: refused */
+    bo3_coop_pack(&m, d);
+    CHECK(!bo3_coop_parse(d, COOP_DATA, &m));
+
+    /* a late ACK of an older RIVAL does not release the current one */
+    pair(&a, &b);
+    CHECK(bo3_coop_pick(&a, &TABLE[0]));
+    bo3_coop_set_rivals(&a, keys, col, 2);
+    deliver(&b, &s_to_b);
+    deliver(&a, &s_to_a);                           /* PICK acked: RIVAL 0 out */
+    memset(&m, 0, sizeof m);
+    m.type = CM_ACK; m.acked = CM_RIVAL; m.race = a.race; m.index = 1;
+    bo3_coop_pack(&m, d);
+    CHECK(bo3_coop_recv(&a, d, COOP_DATA) == CE_IGNORED && a.out_live && a.out.index == 0);
+}
+
 int main(void)
 {
     test_eligible();
@@ -763,6 +814,7 @@ int main(void)
     test_medal_lost();
     test_stale();
     test_old_client();
+    test_rivals();
     if (s_fail) {
         printf("%d failed\n", s_fail);
         return 1;

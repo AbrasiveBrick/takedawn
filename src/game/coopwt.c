@@ -332,6 +332,7 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
 }
 
 extern int bo3_sync_on(void);
+extern int bo3_sync_rivals(uint64_t stage_key, uint64_t *keys, uint8_t *colours, int max);
 extern int bo3_vote_track_of(uint32_t lo, uint32_t hi);
 #define CW_ROWS 3                   /* the vote's rows (VOTE_TRACKS) */
 
@@ -404,9 +405,18 @@ void bo3_coopwt_voted(uint32_t scr, int track)
     int n = cw_candidates(e, t, CW_ROWS), k;
     for (k = 0; k < n; k++)
         if (t[k] == (uint8_t)track) {
-            if (bo3_coop_pick(&s_peer, e[k]))
+            if (bo3_coop_pick(&s_peer, e[k])) {
                 CW_LOG("host: event %u picked (race %u), track %d, %s", e[k]->id, s_peer.race, track,
                        e[k]->type == COOP_ROADRAGE ? "Road Rage" : "Race");
+                if (bo3_sync_on()) {
+                    /* synced rivals (phase 2): the event's own, to the guest */
+                    uint64_t keys[COOP_RIVALS];
+                    uint8_t col[COOP_RIVALS];
+                    int n = bo3_sync_rivals(e[k]->stage_key, keys, col, COOP_RIVALS);
+                    bo3_coop_set_rivals(&s_peer, keys, col, n);
+                    CW_LOG("host: %d rivals to the guest", n);
+                }
+            }
             return;
         }
     CW_LOG("host: track %d is no candidate's: no pick", track);
@@ -477,7 +487,7 @@ int bo3_coopwt_ai(void)
     if (bo3_coopwt_career(NULL, NULL, NULL))
         /* the career base: the host's rivals with synced rivals (phase 2,
          * coopsync.c: the guest shows them as proxies), else none */
-        return bo3_sync_on() && s_host ? CW_AI : 0;
+        return bo3_sync_on() && s_host ? s_peer.nriv : 0;
     return s_on && s_peer.partner == CP_COOP ? CW_AI : 0;
 }
 
@@ -505,6 +515,17 @@ int bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap)
 }
 
 int bo3_coopwt_host(void) { return s_on && s_host; }
+
+int bo3_coopwt_rivals(const uint64_t **keys, const uint8_t **colours)
+{
+    if (!s_on || s_peer.partner != CP_COOP)
+        return 0;
+    if (keys)
+        *keys = s_peer.riv_key;
+    if (colours)
+        *colours = s_peer.riv_colour;
+    return s_peer.nriv;
+}
 
 int bo3_coopwt_career(int *event, int *type, uint64_t *stage_key)
 {

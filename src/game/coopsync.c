@@ -32,6 +32,8 @@ extern void BO3_SUB(sub_001D2879, sub_001D2B99, sub_001D2C39)(void);   /* the ti
 extern void sub_00103CB0(void);     /* the car record's builder (SR6) */
 extern void sub_00100F10(void);     /* a peer's car record taken (SR2, SR3) */
 extern int bo3_link_send(const void *buf, int len);
+extern uint32_t bo3_sr7_record(uint64_t key);
+extern void sub_0005F250(void);     /* the career's race setup for a World Tour stage (ebx the context) */
 
 #define PEERS     0x00572C98u
 #define NPEERS    0x00572CB8u
@@ -123,9 +125,50 @@ static uint32_t other_player(void)
     return 0;
 }
 
+/* The event's own rivals as the career chooses them (the host, at its pick):
+ * sub_0005F250 with the career's context 0x463E10 (+0x118 = [0x463F28] the
+ * event's record, +0x12C = 0x463F3C its stages) and stage 0: the rival count
+ * at [0x4D499C], each rival's car key at the context's +0x80 + 8 x (1 + k)
+ * and its colour at +0xC0 + 4 x (1 + k) (slot 0 the player). The career's
+ * request block (0x4D48F8) it fills is not the online race's. */
+#define CAREER_CTX 0x00463E10u
+int bo3_sync_rivals(uint64_t stage_key, uint64_t *keys, uint8_t *colours, int max)
+{
+    uint32_t rec = bo3_sr7_record(stage_key), old_ev = MEM32(0x00463F28u), old_st = MEM32(0x00463F3Cu), start;
+    uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, seh = g_seh_ebp;
+    int n, k;
+    if (!rec)
+        return 0;
+    MEM32(0x00463F28u) = rec;
+    MEM32(0x00463F3Cu) = MEM32(rec + 0x34u);
+    PUSH32(g_esp, 0u);              /* stage 0 */
+    PUSH32(g_esp, 0u);
+    g_ebx = CAREER_CTX;
+    sub_0005F250();
+    g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
+    n = (int)MEM32(0x004D499Cu);
+    start = MEM32(CAREER_CTX + 0x14u);
+    if (n > max)
+        n = max;
+    if (n < 0 || start > 4u)
+        n = 0;
+    for (k = 0; k < n; k++) {
+        keys[k] = (uint64_t)MEM32(CAREER_CTX + 0x80u + 8u * (start + (uint32_t)k)) |
+                  (uint64_t)MEM32(CAREER_CTX + 0x84u + 8u * (start + (uint32_t)k)) << 32;
+        colours[k] = (uint8_t)MEM32(CAREER_CTX + 0xC0u + 4u * (start + (uint32_t)k));
+    }
+    MEM32(0x00463F28u) = old_ev;
+    MEM32(0x00463F3Cu) = old_st;
+    xnet_hle_log("[SYNC] the event's rivals (record %08x, the career's %u, from slot %u): %d%s", rec,
+                 MEM32(0x004D499Cu), start, n, n ? ":" : "");
+    for (k = 0; k < n; k++)
+        xnet_hle_log("[SYNC]   rival %d: car %08X:%08X colour %u", k, (uint32_t)keys[k], (uint32_t)(keys[k] >> 32), colours[k]);
+    return n;
+}
+
 /* bo3_coop_racers, after the title's list: the guest's proxies. On the host
  * the rivals are the AI cars bo3_coop_racers appends (bo3_coopwt_ai). */
-void bo3_sync_racers(uint32_t world, int host, int rivals)
+void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const uint64_t *keys, const uint8_t *colours)
 {
     uint32_t c, nnet, k;
     s_role = 0;
@@ -170,6 +213,19 @@ void bo3_sync_racers(uint32_t world, int host, int rivals)
     }
     MEM32(world + 0x12B7C8u) = nnet;                /* region: not an address (world offsets) */
     MEM32(world + 0x12B79Cu) = c;                   /* region: not an address (world offsets) */
+    /* the race setup (sub_00017570, after this) gives the network drivers
+     * 0 .. desc+0xB0 their cars from desc+0x48 + 8i (keys) and +0x94 + 4i
+     * (colours): the proxies get the rivals' */
+    if (ok_va(desc) && keys) {
+        uint32_t base = MEM32(desc + 0xB0u);
+        for (k = 0; k < (uint32_t)s_npx && base + k < 5u; k++) {
+            MEM32(desc + 0x48u + 8u * (base + k)) = (uint32_t)keys[k];
+            MEM32(desc + 0x4Cu + 8u * (base + k)) = (uint32_t)(keys[k] >> 32);
+            MEM8(desc + 0x94u + 4u * (base + k)) = colours[k];
+        }
+        MEM32(desc + 0xB0u) = base + (uint32_t)s_npx;
+        xnet_hle_log("[SYNC] guest: the proxies' cars from the host's rivals (network cars %u -> %u)", base, base + (uint32_t)s_npx);
+    }
     xnet_hle_log("[SYNC] guest: %d proxies, racers %d..%d, network drivers %u, bound to the host %08x",
                  s_npx, s_npx ? s_px[0].racer : -1, s_npx ? s_px[s_npx - 1].racer : -1, nnet, s_host_p);
 }
