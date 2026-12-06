@@ -18,6 +18,7 @@
  */
 #include "coopwt.h"
 #include "coop.h"
+#include "coopause.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -229,7 +230,9 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
         return;
     /* phase 3's events: a new race, new ids (the network thread drops the
      * old race's from now on) */
-    s_race_id = bo3_coopwt_race();
+    /* a retry (phase 6, coopause.c) is a new race on the same pick: the
+     * attempt in the high byte, so the last attempt's events are old */
+    s_race_id = (bo3_coopwt_race() & 0xFFu) | (bo3_pause_attempt() & 0xFFu) << 8;
     s_out_next = 1;
     s_out_acked = 0;
     s_peer_ack = 0;
@@ -237,6 +240,7 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
     s_ev_seen = s_ev_in_n;
     s_ack_changed = 0;
     memset(s_hit_last, 0, sizeof s_hit_last);
+    bo3_pause_begin(host ? 1 : 2);      /* phase 6: the pause and the retry (coopause.c) */
     if (host) {
         s_role = 1;
         s_named_host = 0;
@@ -673,6 +677,42 @@ static void guest_hits(void)
         }
 }
 
+/* phase 6 (coopause.c): the pause's events ride the same acked channel,
+ * types from BO3_PAUSE_EV0 up; one byte of argument (in the attacker's place) */
+static const char *ev_name(int type)
+{
+    if (type >= BO3_PAUSE_EV0)
+        return bo3_pause_ev_name(type);
+    return type >= 0 && type < (int)(sizeof k_ev_name / sizeof k_ev_name[0]) ? k_ev_name[type] : "?";
+}
+
+int bo3_sync_role(void) { return s_role; }
+
+uint32_t bo3_sync_ctl_push(int type, int arg)
+{
+    sync_ev *e;
+    if (s_role == 0 || type < BO3_PAUSE_EV0 || type > 255)
+        return 0;
+    if (s_out_next - s_out_acked > EV_Q) {
+        xnet_hle_log("[SYNC] %s: event queue full (%u unacked): %s dropped", s_role == 1 ? "host" : "guest",
+                     s_out_next - s_out_acked - 1u, ev_name(type));
+        return 0;
+    }
+    e = &s_out[s_out_next % EV_Q];
+    e->id = s_out_next++;
+    e->type = (uint8_t)type;
+    e->att = (uint8_t)arg;
+    e->vic = 0;
+    e->t = mono_ms();
+    e->late = 0;
+    return e->id;
+}
+
+int bo3_sync_ctl_acked(uint32_t id)
+{
+    return id && (int32_t)(s_out_acked - id) >= 0;
+}
+
 /* both copies, every flip: the acks, the events in, then (every SEND_MS) the
  * unacked events out with our ack */
 static void ev_flip(void)
@@ -691,7 +731,10 @@ static void ev_flip(void)
             continue;                               /* a copy, or after a gap: resent */
         s_in_next++;
         s_ack_changed = now;
-        ev_apply(s_ev_in[slot][0], s_ev_in[slot][1], s_ev_in[slot][2]);
+        if (s_ev_in[slot][0] >= BO3_PAUSE_EV0)
+            bo3_pause_event(s_ev_in[slot][0], s_ev_in[slot][1]);
+        else
+            ev_apply(s_ev_in[slot][0], s_ev_in[slot][1], s_ev_in[slot][2]);
     }
     if (now >= next_late) {
         next_late = now + 1000;
@@ -700,7 +743,7 @@ static void ev_flip(void)
             if (!e->late && now - e->t > 3000) {
                 e->late = 1;
                 xnet_hle_log("[SYNC] %s: event %u (%s %d -> %d) unacked for %llu ms (the link?)",
-                             s_role == 1 ? "host" : "guest", id, k_ev_name[e->type], e->att, e->vic, now - e->t);
+                             s_role == 1 ? "host" : "guest", id, ev_name(e->type), e->att, e->vic, now - e->t);
             }
         }
     }
