@@ -630,10 +630,14 @@ static void ev_flip(void)
  * local human, judged by its own copy in the title, which sees it alone). A
  * credit this copy judged on its own racer goes to the other copy, but
  * between the two humans, which the title's record carries. */
+static uint32_t s_score[6];   /* each racer's score S seen at a credit (run 3: S+0x68 on both copies) */
+
 void bo3_sync_takedown(void (*gen)(void))
 {
     uint32_t ret = MEM32(g_esp), S = g_esi, V = g_edi, A;
     int ai, vi, after;
+    if (s_role != 0 && ok_va(S) && ok_va(A = MEM32(S + 0xC8u)) && (ai = (int8_t)MEM8(A + 0x19BCu)) >= 0 && ai < 6)
+        s_score[ai] = S;
     if (s_role == 0 || ret != 0x001973C6u || !ok_va(S) || !ok_va(V) || !ok_va(A = MEM32(S + 0xC8u))) {
         bo3_trace_call(3, gen);
         return;
@@ -796,12 +800,18 @@ void bo3_sync_flip(void)
         next_log = now + 5000;
         if (s_sent || s_got || s_applied || s_ev_sent) {
             int k;
-            char line[300];
+            char line[400];
             int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld; events out %u acked %u, in %u, "
                              "datagrams %ld, old race %ld; takedowns judged %ld, left to the owner %ld, verdicts applied %ld "
                              "refused %ld", s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied, s_out_next - 1u,
                              s_out_acked, s_in_next - 1u, s_ev_sent, s_ev_old, s_td_judged, s_td_skipped, s_td_agreed,
                              s_td_refused);
+            for (k = 0; k < 6 && o < (int)sizeof line - 20; k++) {
+                uint32_t S = s_score[k], A = ok_va(S) ? MEM32(S + 0xC8u) : 0;
+                if (ok_va(A) && (int8_t)MEM8(A + 0x19BCu) == k)
+                    o += snprintf(line + o, sizeof line - (size_t)o, "%s %d:%u", o && strstr(line, "; takedowns of") ? "" : "; takedowns of",
+                                  k, MEM32(S + 0x68u));
+            }
             for (k = 0; k < s_npx && o < (int)sizeof line - 60; k++) {
                 uint32_t veh = MEM32(s_px[k].pp + 0x6F4u), m = ok_va(veh) ? MEM32(veh + 0x204u) : 0;
                 if (ok_va(m))
