@@ -55,6 +55,26 @@ static int s_npx;
 static volatile uint32_t s_rx_seq[6], s_rx_done[6];
 static uint8_t s_rx[6][REC_LEN];
 static volatile long s_sent, s_got, s_applied;
+static uint32_t s_crash_log[6];         /* each racer's last crash state logged */
+
+static unsigned long long wall_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
+}
+
+/* a racer's crash state (its car's crashed flag and state; on the guest
+ * also the record's), logged when it changes */
+static void crash_note(int racer, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    uint32_t v = a | b << 8 | c << 16 | d << 24;
+    if (racer < 0 || racer > 5 || v == s_crash_log[racer])
+        return;
+    s_crash_log[racer] = v;
+    xnet_hle_log("[SYNC] racer %d: car crashed %u state %u; record crashed %u state %u; wall %llu frame %u",
+                 racer, a, b, c, d, wall_ms(), MEM32(FRAME));
+}
 
 int bo3_sync_on(void)
 {
@@ -219,6 +239,7 @@ static void host_send(void)
         MEM8(st + 0x14u) = MEM8(veh + 0x210u);
         MEM8(st + 0x15u) = MEM8(veh + 0x1528u);
         MEM8(st + 0x16u) = MEM8(veh + 0x1446u);
+        crash_note((int)i, MEM8(veh + 0x210u), MEM32(veh + 0x1524u) & 0xFFu, 0xFFu, 0xFFu);
         args[0] = rec; args[1] = veh + 0xB0u; args[2] = veh + 0xD0u; args[3] = ctl; args[4] = st; args[5] = stamp;
         call_regs(sub_00103CB0, drv + 0x10u, 0, 0, args, 6);
         d[16 + n * 52] = (uint8_t)i;
@@ -241,6 +262,12 @@ static void guest_apply(void)
             continue;                               /* the race is over */
         if (MEM32(s_px[k].drv + 0x1A98u) != s_host_p)
             MEM32(s_px[k].drv + 0x1A98u) = s_host_p;
+        {
+            uint32_t veh = MEM32(pp + 0x6F4u), drv = s_px[k].drv;
+            if (ok_va(veh))
+                crash_note(r, MEM8(veh + 0x210u), MEM32(veh + 0x1524u) & 0xFFu, MEM8(drv + 0x1A24u),
+                           MEM32(drv + 0x1A28u) & 0xFFu);
+        }
         if (!seq || seq == s_rx_done[r])
             continue;
         s_rx_done[r] = seq;
