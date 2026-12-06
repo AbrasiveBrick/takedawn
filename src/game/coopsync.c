@@ -1,7 +1,8 @@
 /*
  * coopsync.c - World Tour co-op, plan phase 2: the host's rivals on both
- * copies (synced rivals). PAL. During development behind TAKEDAWN_COOP_SYNC=1
- * (the plan's switch); a co-op race on the career base only.
+ * copies (synced rivals). PAL. How every co-op race runs (COOP_VERSION 2: no
+ * local rivals any more); a development build's TAKEDAWN_COOP_SYNC=0 turns it
+ * off (the two humans race alone). A co-op race on the career base only.
  *
  * Each car has one owner. The host races the rivals as the title's AI
  * (racers 2..5, appended by bo3_coop_racers as v1 did); every 50 ms it
@@ -110,11 +111,21 @@ static void crash_note(int racer, uint32_t a, uint32_t b, uint32_t c, uint32_t d
                  racer, a, b, c, d, wall_ms(), MEM32(FRAME));
 }
 
+/* on in every build that has co-op; TAKEDAWN_COOP_SYNC=0 (development
+ * builds only, both copies alike) races the two humans without rivals */
 int bo3_sync_on(void)
 {
     if (s_on < 0) {
-        const char *e = getenv("TAKEDAWN_COOP_SYNC");
-        s_on = SYNC_BUILT && e && *e && *e != '0';
+        s_on = SYNC_BUILT;
+#ifndef BO3_RELEASE_BUILD
+        {
+            const char *e = getenv("TAKEDAWN_COOP_SYNC");
+            if (s_on && e && *e == '0') {
+                s_on = 0;
+                xnet_hle_log("[SYNC] off (TAKEDAWN_COOP_SYNC=0): co-op races have no rivals");
+            }
+        }
+#endif
     }
     return s_on;
 }

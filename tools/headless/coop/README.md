@@ -890,7 +890,7 @@ finishes reach it, and the other human's 0xC goes out only at the post-race
   yet (section "The host leaves mid-race").
 - Unit tests for the TKAI kinds 4 / 5 codec (glue today).
 
-### Removing the local rivals when phase 4 passes (one step, plan)
+### Removing the local rivals when phase 4 passes (one step, plan; done in phase 5, below)
 
 - coopwt.c `bo3_coopwt_ai`: drop the v1 return (`CW_AI` rivals each copy runs
   for itself) and `CW_AI`; with the career base, the host's rivals only.
@@ -906,6 +906,96 @@ finishes reach it, and the other human's 0xC goes out only at the post-race
   `test_old_client` for 1 vs 2.
 - coopwt.h / coop.h comments, CHANGELOG, this README's v1 notes marked history.
 
+
+## Phase 5: local rivals removed, versions, link cut (code 2026-12-07, not run yet)
+
+Branch claude/project-thread-k6e6ma (draft PR into PR 4's branch). Code
+reading only: nothing here has run yet. Tanguy (2026-12-04): synced rivals
+replace the local rivals in one step, no runtime fallback, v1 partners are
+told to update.
+
+**What changed**
+
+- `COOP_VERSION` 2 (coop.h). A partner whose HELLO has another version (v1:
+  local rivals), or no HELLO in 5 s (a Takedawn from before co-op), is
+  `CP_OLD` as before, but the co-op game no longer falls back to a plain
+  race: the host's start is held for good (`bo3_coopwt_holds_start`), its
+  picker never opens (`bo3_coopwt_host_frame` returns 0), and the lobby's top
+  line on a v2 copy says `CO-OP: UPDATE BOTH GAMES TO THE SAME TAKEDAWN`
+  (statustext `BO3_TXT_COOP_UPDATE`, lobbystatus `coop_old`, first in the
+  line's order; the code stays in front). A v1 copy can't show anything: a v1
+  host with a v2 guest still runs its plain race (no rivals, no medal on
+  either), the v2 guest's line says update. tests/coop `test_old_client` and
+  tests/lobbystatus cover it.
+- Synced rivals are how co-op races: `bo3_sync_on` is on in every PAL build;
+  `TAKEDAWN_COOP_SYNC=0` (development builds only, both copies) races the two
+  humans with no rivals. `TAKEDAWN_COOP_SYNC=1` in old run lines is harmless.
+- `bo3_coopwt_ai`: the host's rivals only (`s_peer.nriv`, career race, sync
+  on); 0 on the guest and outside a co-op career race. `CW_AI` is gone.
+- online.c `bo3_coop_racers`: the host's AI are the event's own cars only
+  (`bo3_coopwt_rivals`); player 1's car / colour fallback is gone. If the
+  host somehow has fewer car keys than rivals, no rival is raced (logged
+  `[COOP] racers: n rivals asked, m cars known: none raced`), never a stand-in.
+  The host's pick drops a rival with a zero car key before RIVAL goes out
+  (`host: k of the event's n rivals have no car: left out`), so both copies
+  have the same list. `TAKEDAWN_COOP_AI=n` stays a test switch (not in
+  release builds) for online races that are not co-op; in a co-op race it is
+  ignored.
+- The events each copy offers (HELLO's bitmap) are those open on its career
+  **and** in its own event table as a Race / a Road Rage with targets
+  (`cw_open_bits`): a copy without Data/PrgData.bin offers none, so the host
+  never picks an event its partner would race without the career's rules.
+- coopsr7.c: a co-op game's race without a co-op event logs `[SR7] a co-op
+  game's race without a co-op event (older partner n): the plain online
+  race` (it should never happen now: the start is held).
+- coopsr1.c: the race link (`bo3_sr1_title_sendto`) is learned in a co-op
+  career race (or with the SR1 spike), not in every online race.
+- Docs: docs/online.md "World Tour co-op", CHANGELOG.
+
+**The link cut (test, plan's "Phase 5, leaving")**: `TAKEDAWN_COOP_TEST_CUT=s:d`
+(not in release builds; `s:d,s2:d2` up to 4 windows) drops every UDP datagram
+of the title's (online.c's sendto / recvfrom hooks) and ours (`bo3_link_send`:
+TKAI records and events) on that copy, both ways, from s seconds after its
+human starts racing for d seconds. The lobby's TCP and the toolkit's own side
+channel (the vote's, VK_COOP: PICK, RIVAL, MEDAL, RESULT) are not cut: the
+test is about the title's link state and silent flag. Log lines
+`[CUT] test: the race link cut / back`.
+
+**Runs for the live thread** (cachyos3; no `S1_ENV=TAKEDAWN_COOP_SYNC=1` needed
+any more; needs a rebuild, no regen: no new wrappers)
+
+1. `p5a`, a normal co-op Race, 1 lap: the same as p4b. Checks: `[SYNC] host: 4
+   rivals of ours`, the guest's proxies, `[COOP] racers: 1 network, 4 AI, 6 in
+   all` on the host, no `[SYNC] off`; places and medals as phase 4.
+2. `p5b`, mixed versions: the guest built from main (or PR 4's branch before
+   this one: both send `COOP_VERSION 1`), the host from this branch. Checks: host `[COOP] the partner is an older Takedawn
+   (another co-op version): no race`, its lobby line (screenshot) `CODE ... -
+   CO-OP: UPDATE BOTH GAMES TO THE SAME TAKEDAWN`, no race starts within 2
+   minutes (the run ends by its timeout: expected). Then the other way round
+   (v1 host, v2 guest): the v1 host's plain race may start; the v2 guest's
+   line says update, its log has no `[SR7] co-op event`.
+3. `p5c`, link cut 2 s: `HOST_ENV=TAKEDAWN_COOP_TEST_CUT=30:2`. Checks on the
+   guest: the host's P silent flag (+0x4D8C) set and cleared (`[SR7] 2s:`
+   peers lines), the proxies freeze and come back with the host's car (they
+   follow the host's P: `+0x1A98`), no rival lost; the race goes on and
+   finishes with one result.
+4. `p5d`, link cut 20 s: `HOST_ENV=TAKEDAWN_COOP_TEST_CUT=30:20`. Checks: what
+   the title does with a 20 s silence (link state +0x4F0, the title's own
+   drop: does the session make the guest the host?). If the title drops the
+   host, the guest's race must end as in "The host leaves mid-race"
+   (`[RESULT] guest: the host left mid-race`, no medal); if it holds, the
+   proxies stay frozen with the host's car and come back. Either is the
+   title's; say which.
+5. `p5e`, bad network: `TAKEDAWN_NET_SIM=delay=150,jitter=50,loss=2` on both,
+   a 1-lap Race with `TAKEDAWN_COOP_RXSTATS=1`. Pass: proxies on the road,
+   rival error within twice the remote human's.
+
+**Open**
+
+- The relay pass of SR1 (TKAI through the server's UDP relay) still needs a
+  way to force the relay in a test (a toolkit switch, xboxrecomp).
+- A v1 host with a v2 guest can still race a plain online race (the v1 copy
+  can't be held from here).
 
 ## The host leaves mid-race (guest; code 2026-12-06, not run yet)
 

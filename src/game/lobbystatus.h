@@ -32,6 +32,7 @@ typedef struct {
     int coming;          /* players of the last race still on their way back (stay together) */
     unsigned port;       /* this copy's race port (1000 + the port offset) */
     int kick_why;        /* why we were kicked (BO3_STATUS_KICK_*), 0 = not kicked */
+    int coop_old;        /* World Tour co-op: the partner is on another co-op version (no race) */
     int lang;            /* the player's language (a languages.h index; 0 = English) */
 } bo3_status_in;
 

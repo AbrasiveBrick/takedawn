@@ -317,6 +317,13 @@ void bo3_sr7_setup(uint32_t stage)
             default_policy();
         xnet_hle_log("[SR7] co-op event %d (%s): the career base", cev, ctype == COOP_ROADRAGE ? "Road Rage" : "Race");
     }
+    else if (s_cur <= M_OFF && SR7_BUILT && bo3_coopwt_on())
+        /* a co-op game races only on the career base: the host holds the
+         * start until its event is picked and acked (an older partner for
+         * good), and both offer only events their own table has. A race
+         * here anyway is the plain online race, with no rivals and no medal */
+        xnet_hle_log("[SR7] a co-op game's race without a co-op event (older partner %d): the plain online race",
+                     bo3_coopwt_old_partner());
     if (s_cur <= M_OFF)
         return;
     if (!ok_va(stage) || !ok_va(mode = MEM32(stage + STAGE_MODE))) {

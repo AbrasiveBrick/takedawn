@@ -5,12 +5,17 @@
  * code (CREATE GAME's path, no TKPUBLIC, TKCOOP=1, two players), on the track
  * of a Race event open on its profile. The partner joins with the code. In the
  * lobby the copies swap HELLO (the events open on each profile) on the vote's
- * side channel; the host picks the first Race event open on both and sends
- * PICK, and the lobby's track becomes that event's. The race has the title's AI
- * rivals, each copy its own (online.c, bo3_s1_racers). At the finish each copy
- * sends its medal (its place: 1st gold, 2nd silver, 3rd bronze) and writes the
- * better of the two to its own career (only ever raising it) before the
- * online autosave after the results.
+ * side channel; the host picks an event open on both (the picker) and sends
+ * PICK and the event's rivals, and the lobby's track becomes that event's.
+ * Each copy runs the event's own career mode in the online race (coopsr7.c).
+ * The rivals are the host's: its career picks them and its AI races them;
+ * the guest shows them as the title's network cars (coopsync.c). The host
+ * referees one result for both (coopresult.c). At the finish each copy
+ * sends its medal and writes the better of the two to its own career (only
+ * ever raising it) before the online autosave after the results.
+ * A partner on another co-op version (v1's local rivals, or no co-op at all)
+ * races nothing here: the host's start is held and both lobby lines say
+ * update (bo3_coopwt_old_partner).
  */
 #ifndef BO3_COOPWT_H
 #define BO3_COOPWT_H
@@ -48,11 +53,17 @@ int  bo3_coopwt_pool(uint8_t *tracks, int cap);
 /* the vote's winner: the event of that track is picked (PICK), and the
  * lobby's mode set to the event's (scr the lobby screen) */
 void bo3_coopwt_voted(uint32_t scr, int track);
-/* the host's start waits for the guest to have the event */
+/* the host's start waits for the guest to have the event; held for good
+ * with a partner on another co-op version */
 int  bo3_coopwt_holds_start(void);
+/* this copy is in a co-op game whose partner is on another co-op version
+ * (v1's local rivals, or a Takedawn from before co-op): no race, the lobby
+ * line says update */
+int  bo3_coopwt_old_partner(void);
 /* every flip (online.c): resends, the race's start and finish, the medal */
 void bo3_coopwt_flip(void);
-/* AI rivals for an online race (online.c bo3_s1_racers): how many */
+/* the host's rivals in a co-op race (online.c bo3_coop_racers): how many;
+ * 0 on the guest (its proxies come from bo3_coopwt_rivals) */
 int  bo3_coopwt_ai(void);
 /* the copy left the game: co-op ends */
 void bo3_coopwt_end(const char *why);

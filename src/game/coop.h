@@ -9,8 +9,9 @@
  * an ACK goes out again until its ACK comes back.
  *
  *   HELLO   both copies, at once: the protocol version and the events open on
- *           this profile. No HELLO within COOP_HELLO_MS: the partner is an old
- *           client (or another version) and co-op is off.
+ *           this profile. No HELLO within COOP_HELLO_MS, or another version's:
+ *           the partner is an old client (CP_OLD) and the co-op game holds:
+ *           no race starts, both are told to update.
  *   PICK    the host: the event, its track key, laps, mode and a new race id.
  *   MEDAL   both copies, at the finish: the event, this copy's own medal and
  *           the race id. No partner MEDAL within COOP_MEDAL_MS: our own medal
@@ -29,7 +30,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define COOP_VERSION     1
+/* 2: synced rivals (the host's AI on both copies, one shared result). 1 was
+ * the v1 local rivals (each copy its own AI): a partner on 1, or on a
+ * Takedawn from before co-op (no HELLO), races nobody in co-op; both copies
+ * on 2 are told to update instead (coopwt.c, the lobby line) */
+#define COOP_VERSION     2
 #define COOP_DATA        24          /* the side channel's bytes (VOTE_DATA) */
 #define COOP_MAX_EVENTS  80          /* event ids 0..79; World Tour races 73 */
 #define COOP_BITMAP      ((COOP_MAX_EVENTS + 7) / 8)

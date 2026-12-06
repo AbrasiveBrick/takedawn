@@ -744,6 +744,30 @@ static void test_old_client(void)
     bo3_coop_pack(&m, d);
     CHECK(bo3_coop_recv(&a, d, COOP_DATA) == CE_OLD && a.partner == CP_OLD);
 
+    /* a v1 client's HELLO (local rivals, before synced rivals): off at once,
+     * on the host and on a guest */
+    wires_reset();
+    s_now = 100;
+    bo3_coop_begin(&a, 1, open, clock_fn, send_fn, &s_to_b);
+    memset(&m, 0, sizeof m);
+    m.type = CM_HELLO;
+    m.version = 1;
+    memcpy(m.open, open, COOP_BITMAP);
+    bo3_coop_pack(&m, d);
+    CHECK(COOP_VERSION == 2);
+    CHECK(bo3_coop_recv(&a, d, COOP_DATA) == CE_OLD && a.partner == CP_OLD && !a.ready);
+    CHECK(!bo3_coop_pick(&a, &TABLE[0]));
+    wires_reset();
+    bo3_coop_begin(&b, 0, open, clock_fn, send_fn, &s_to_a);
+    CHECK(bo3_coop_recv(&b, d, COOP_DATA) == CE_OLD && b.partner == CP_OLD && !bo3_coop_pick_ready(&b));
+    /* and nothing it sends later is taken: its PICK starts no race */
+    memset(&m, 0, sizeof m);
+    m.type = CM_PICK;
+    m.race = 1;
+    m.event = TABLE[0].id;
+    bo3_coop_pack(&m, d);
+    CHECK(bo3_coop_recv(&b, d, COOP_DATA) == CE_IGNORED && !bo3_coop_race_start(&b));
+
     /* an old client's own vote packets are not ours */
     wires_reset();
     bo3_coop_begin(&a, 1, open, clock_fn, send_fn, &s_to_b);

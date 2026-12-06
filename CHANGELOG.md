@@ -9,9 +9,13 @@ a codename, a song title from the game's soundtrack.
 ### Added
 
 - World Tour co-op (PAL only): WORLD TOUR CO-OP on the online page makes a
-  private game for two. The host chooses among the Race events open on both
-  careers, the race has four AI rivals on each copy, and both players get the
-  better medal in their own career. See docs/online.md.
+  private game for two. The host chooses among the Race and Road Rage events
+  open on both careers, and both players race the event as the career plays
+  it, against the same rivals: the host's copy races the event's own rivals
+  and the partner's copy shows them. Both players see one result and get the
+  better medal in their own career. Both need this version: with a partner
+  on an earlier co-op build the race does not start and the lobby says to
+  update. See docs/online.md.
 
 ## 0.3.1 "Sing Along Forever"
 
