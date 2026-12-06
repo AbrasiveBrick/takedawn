@@ -51,7 +51,7 @@ extern void sub_0005F250(void);     /* the career's race setup for a World Tour 
 static int s_on = -1;
 static int s_role;                  /* 1 host, 2 guest, this race */
 static uint32_t s_host_p, s_scratch;
-static struct { uint32_t drv, pp; int racer; } s_px[MAXR];
+static struct { uint32_t drv, pp; int racer, named; } s_px[MAXR];
 static int s_npx;
 /* the guest's newest record of each racer (from the network thread maybe) */
 static volatile uint32_t s_rx_seq[6], s_rx_done[6];
@@ -209,6 +209,7 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
         MEM32(PEERS + 4u * c) = s_px[k].pp;         /* 0x572CB8 stays */
         s_px[k].drv = drv;
         s_px[k].racer = (int)c;
+        s_px[k].named = 0;
         s_npx++;
     }
     MEM32(world + 0x12B7C8u) = nnet;                /* region: not an address (world offsets) */
@@ -323,6 +324,28 @@ static void guest_apply(void)
             if (ok_va(veh))
                 crash_note(r, MEM8(veh + 0x210u), MEM32(veh + 0x1524u) & 0xFFu, MEM8(drv + 0x1A24u),
                            MEM32(drv + 0x1A28u) & 0xFFu);
+        }
+        if (!s_px[k].named && MEM32(P1_PHASE) >= 1u) {
+            /* the rival's name as the host's race setup gives its AI racer r
+             * (0x1AA400: the roster [[0x4D564C] + 0xC] + 0xBF0, index r minus
+             * the host's one player; the same table on both copies); the
+             * race setup named the proxy after the host (its P) */
+            uint32_t ro = MEM32(0x004D564Cu), tab = ok_va(ro) ? MEM32(ro + 0xCu) : 0, name;
+            int i;
+            s_px[k].named = 1;
+            if (ok_va(tab) && ok_va(name = MEM32(tab + 4u * (uint32_t)(r - 1) + 0xBF0u))) {
+                for (i = 0; i < 15 && MEM16(name + 2u * (uint32_t)i); i++)
+                    MEM16(s_px[k].drv + 0x1984u + 2u * (uint32_t)i) = MEM16(name + 2u * (uint32_t)i);
+                MEM16(s_px[k].drv + 0x1984u + 2u * (uint32_t)i) = 0;
+                {
+                    char a[16];
+                    int j;
+                    for (j = 0; j < i; j++)
+                        a[j] = (char)(MEM16(name + 2u * (uint32_t)j) < 128 ? MEM16(name + 2u * (uint32_t)j) : '?');
+                    a[i] = 0;
+                    xnet_hle_log("[SYNC] guest: racer %d named '%s'", r, a);
+                }
+            }
         }
         if (!seq || seq == s_rx_done[r])
             continue;
