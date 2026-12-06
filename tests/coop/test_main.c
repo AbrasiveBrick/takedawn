@@ -802,6 +802,146 @@ static void test_rivals(void)
     CHECK(bo3_coop_recv(&a, d, COOP_DATA) == CE_IGNORED && a.out_live && a.out.index == 0);
 }
 
+/* ---- the race's one result (phase 4) ---- */
+
+static const uint8_t OWNERS[COOP_RACERS] = { 0, 1, 0, 0, 0, 0 };   /* host, guest, the host's 4 rivals */
+
+static void test_board(void)
+{
+    coop_board b;
+    int got;
+
+    /* the host finishes at 100 s: final only once nobody can still pass it */
+    bo3_board_begin(&b, 6, OWNERS);
+    bo3_board_finish(&b, 0, 100.0f, 1);
+    bo3_board_mark(&b, 0, 100.0f);
+    CHECK(bo3_board_settle(&b) == 0);           /* the guest's clock is unknown (0) */
+    bo3_board_mark(&b, 1, 99.0f);
+    CHECK(bo3_board_settle(&b) == 0);           /* the guest may still finish before 100 */
+    bo3_board_mark(&b, 1, 100.5f);
+    CHECK(bo3_board_settle(&b) == 0);           /* the host's rivals: its own clock is at 100 */
+    bo3_board_mark(&b, 0, 100.2f);
+    got = bo3_board_settle(&b);
+    CHECK(got == 1 && b.place[0] == 1 && b.final == 1);
+    CHECK(bo3_board_settle(&b) == 0);           /* once */
+
+    /* the guest finished first in its own time, though its finish came later */
+    bo3_board_begin(&b, 6, OWNERS);
+    bo3_board_finish(&b, 0, 100.0f, 1);
+    bo3_board_finish(&b, 2, 101.0f, 1);
+    bo3_board_mark(&b, 0, 105.0f);
+    bo3_board_finish(&b, 1, 99.5f, 1);          /* stamped by the guest */
+    got = bo3_board_settle(&b);
+    CHECK(got == 7 && b.place[1] == 1 && b.place[0] == 2 && b.place[2] == 3);
+    bo3_board_finish(&b, 3, 106.0f, 1);
+    bo3_board_finish(&b, 4, 106.0f, 1);         /* a tie: by racer index */
+    bo3_board_mark(&b, 0, 110.0f);
+    got = bo3_board_settle(&b);
+    CHECK(got == (8 | 16) && b.place[3] == 4 && b.place[4] == 5);
+    CHECK(!(b.final & 32));                     /* racer 5 still running */
+
+    /* a racer that did not finish the normal way is behind every racer still running */
+    bo3_board_begin(&b, 6, OWNERS);
+    bo3_board_finish(&b, 1, 50.0f, 0);          /* the guest wrecked out */
+    bo3_board_mark(&b, 0, 200.0f);
+    CHECK(bo3_board_settle(&b) == 0);
+    bo3_board_finish(&b, 0, 120.0f, 1);
+    bo3_board_finish(&b, 2, 121.0f, 1);
+    bo3_board_finish(&b, 3, 122.0f, 1);
+    bo3_board_finish(&b, 4, 123.0f, 1);
+    bo3_board_finish(&b, 5, 124.0f, 1);
+    bo3_board_settle(&b);
+    CHECK(b.final == 63 && b.place[1] == 6 && b.place[0] == 1 && b.place[5] == 5);
+
+    /* the guest left: its racer never finishes, the host's places settle */
+    bo3_board_begin(&b, 6, OWNERS);
+    bo3_board_finish(&b, 0, 90.0f, 1);
+    bo3_board_mark(&b, 0, 95.0f);
+    CHECK(bo3_board_settle(&b) == 0);
+    bo3_board_gone(&b, 1);
+    CHECK(bo3_board_settle(&b) == 1 && b.place[0] == 1);
+
+    /* a second finish of a racer is ignored; the clock never goes back */
+    bo3_board_begin(&b, 2, OWNERS);
+    bo3_board_finish(&b, 0, 80.0f, 1);
+    bo3_board_finish(&b, 0, 70.0f, 1);
+    CHECK(b.t[0] == 80.0f);
+    bo3_board_mark(&b, 1, 90.0f);
+    bo3_board_mark(&b, 1, 10.0f);
+    CHECK(b.mark[1] == 90.0f);
+    CHECK(bo3_board_settle(&b) == 1 && b.place[0] == 1);
+}
+
+static void test_result(void)
+{
+    coop_peer a, b;
+    uint8_t place[COOP_RACERS] = { 0 }, d[COOP_DATA];
+    coop_msg m;
+
+    pair(&a, &b);
+    CHECK(bo3_coop_pick(&a, &TABLE[0]));
+    deliver(&b, &s_to_b);
+    deliver(&a, &s_to_a);
+    CHECK(bo3_coop_race_start(&a) && bo3_coop_race_start(&b));
+
+    /* the host's first final place; the RESULT is resent until acked */
+    place[0] = 2;
+    CHECK(bo3_coop_result(&a, place, 1));
+    CHECK(!bo3_coop_result(&a, place, 1));      /* nothing new */
+    s_to_b.drop = 1;
+    s_now += COOP_RESEND_MS;
+    bo3_coop_tick(&a);
+    s_to_b.drop = 0;
+    s_now += COOP_RESEND_MS;
+    bo3_coop_tick(&a);
+    CHECK(deliver(&b, &s_to_b) == CE_RESULT);
+    CHECK(b.res_place[0] == 2 && b.res_final == 1);
+    deliver(&a, &s_to_a);
+    CHECK(!a.res_live);
+
+    /* more places: a final one never changes on the guest */
+    place[0] = 2; place[1] = 1; place[2] = 3;
+    CHECK(bo3_coop_result(&a, place, 7));
+    CHECK(a.res.seq == 2);
+    CHECK(deliver(&b, &s_to_b) == CE_RESULT);
+    CHECK(b.res_place[1] == 1 && b.res_place[2] == 3 && b.res_final == 7);
+    deliver(&a, &s_to_a);
+    CHECK(!a.res_live);
+
+    /* an older RESULT is acked and ignored */
+    memset(&m, 0, sizeof m);
+    m.type = CM_RESULT; m.race = a.race; m.seq = 1; m.final = 1; m.place[0] = 4;
+    bo3_coop_pack(&m, d);
+    CHECK(bo3_coop_recv(&b, d, COOP_DATA) == CE_NONE && b.res_place[0] == 2);
+
+    /* the MEDAL exchange runs beside it, in its own slot */
+    CHECK(bo3_coop_finish(&a, COOP_SILVER) == CE_NONE);
+    place[3] = 4;
+    CHECK(bo3_coop_result(&a, place, 15));
+    CHECK(a.out_live && a.out.type == CM_MEDAL && a.res_live);
+
+    /* the packets: a final place of 0, or past 6, is refused */
+    memset(&m, 0, sizeof m);
+    m.type = CM_RESULT; m.race = 3; m.seq = 9; m.final = 2; m.place[1] = 0;
+    bo3_coop_pack(&m, d);
+    CHECK(!bo3_coop_parse(d, COOP_DATA, &m));
+    m.place[1] = 7;
+    bo3_coop_pack(&m, d);
+    CHECK(!bo3_coop_parse(d, COOP_DATA, &m));
+    m.place[1] = 6;
+    bo3_coop_pack(&m, d);
+    CHECK(bo3_coop_parse(d, COOP_DATA, &m) && m.seq == 9 && m.place[1] == 6);
+
+    /* a guest not racing that race yet: ignored (the host sends it again) */
+    pair(&a, &b);
+    CHECK(bo3_coop_pick(&a, &TABLE[0]));
+    deliver(&b, &s_to_b);
+    deliver(&a, &s_to_a);
+    CHECK(bo3_coop_race_start(&a));
+    CHECK(bo3_coop_result(&a, place, 1));
+    CHECK(deliver(&b, &s_to_b) == CE_IGNORED && !b.res_got);
+}
+
 int main(void)
 {
     test_eligible();
@@ -815,6 +955,8 @@ int main(void)
     test_stale();
     test_old_client();
     test_rivals();
+    test_board();
+    test_result();
     if (s_fail) {
         printf("%d failed\n", s_fail);
         return 1;

@@ -61,6 +61,7 @@ void bo3_sr3_flip(void);
 void bo3_sr6_flip(void);            /* spike SR6 (coopsr6.c) */
 void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const uint64_t *keys, const uint8_t *colours);   /* phase 2 (coopsync.c) */
 void bo3_sync_flip(void);
+void bo3_res_flip(void);            /* phase 4 (coopresult.c) */
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -1163,6 +1164,7 @@ void bo3_online_flip(void)
     bo3_sr3_flip();
     bo3_sr6_flip();
     bo3_sync_flip();
+    bo3_res_flip();
 }
 
 /* TAKEDAWN_NET_WATCH=1 (tests, BO-357): once a second one line per peer, read

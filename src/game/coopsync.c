@@ -72,6 +72,8 @@ static uint32_t s_ev_done[64];
 static int s_ev_ndone;
 static volatile long s_ev_sent, s_ev_applied;
 extern void sub_00102B70(void);
+extern int bo3_res_take(const void *buf, int len);
+extern void bo3_res_begin(int role);
 static unsigned s_named_host;           /* the host's rivals whose names were logged */         /* each racer's last crash state logged */
 
 static unsigned long long wall_ms(void)
@@ -192,6 +194,7 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
     s_npx = 0;
     memset((void *)s_rx_seq, 0, sizeof s_rx_seq);
     memset((void *)s_rx_done, 0, sizeof s_rx_done);
+    bo3_res_begin(host ? 1 : 2);        /* phase 4 (coopresult.c); off without the switch */
     if (!bo3_sync_on())
         return;
     if (host) {
@@ -257,6 +260,8 @@ int bo3_sync_take(const void *buf, int len)
     uint32_t seq;
     if (len < 16)
         return 1;
+    if (b[6] == 4 || b[6] == 5)
+        return bo3_res_take(buf, len);  /* phase 4: results (coopresult.c) */
     if (b[6] == 3) {
         /* events (version 2, kind 3): id 4, racer, type, did-it each */
         n = b[5];

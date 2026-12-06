@@ -493,3 +493,105 @@ RACE_SECS 200-240).
   u16 quantization); AI driver + 0x10 is the car's matrix exactly (0.000);
   velocity within 0.01; the 3 control bytes round-trip; the crash flag rides
   (+0x2C).
+
+## Phase 4: one result, the career's results and medals (code 2026-12-06, not run yet)
+
+Static reading (PAL, generated code, text.asm and default.xbe's vtables) and
+code on branch claude/project-thread-404qpz (coopresult.c, coop.c's
+coop_board and CM_RESULT, hooks in coopsr7.c / coopwt.c / coopsync.c /
+online.c). Behind TAKEDAWN_COOP_SYNC=1, a co-op career **Race** only (Road
+Rage's medal is its takedown count: no places). Log lines `[RESULT]`, and
+`[COOP] host: RESULT`.
+
+### What the title does
+
+| what | where (PAL) | notes |
+|---|---|---|
+| a racer finishes | **0x18E350** (eax racer R, 1 stack arg: the end) | mode +0x7C(R, end); Score::Finish 0x1989A0 (S+8 = end, S+0x27C = 3); S (R+0x10D0) frozen into **RS = R+0x16D0** (0x32 dwords); end 1 (normal): RS+0 = ++[0x73A49C], the place = the order racers finish **on this copy** |
+| RS | R+0x16D0 | +0 place (int16), +8 end (1 normal; 2, 3 out / wrecked: no medal; 4..6 Road Rage / others), +0xC **race time** (S+0xC, the race clock, frozen) |
+| lap count -> finish | 0x194900 | never for a kind-2 (network) racer: the other copy's cars finish only by message |
+| career Race update | 0x248D0 (vt 0x3AA450 +0x08) | racing (+0x40 == 2): when every local player has R+0x134C == 3 -> +0x40 = 3, game type +0x1C, **results 0x62170(0x463F98)**, flow to the results screen (key 0x518C496C:0x94413EA3); always ends with every racer's 0x1938F0 (0x24CBB) |
+| results / medal | 0x62170 | mode +0x30 (Race 0x1E8A80 = 1, Road Rage 0x17860 = 3, online 1) picks the filler (jump table 0x6260C): case 1, career, event type [[0x4D5538]+0x30] 1 -> **0x615D0**: RS0 end 2/3 none, else **[0x73BBB0] (RS0+0) 1 gold, 2 silver, 3 bronze** -> +0xC4; then 0x1E0E0 (pending) and 0x1BF80 (stored) |
+| online: my finish out | **0x2A870** (online state 7) | 0x102EE0 (eax rec, ecx RS) packs RS into a 48-byte result; copied to every peer's message slot P+0xB88, type 0xC (P+0xB7B), sent reliably |
+| online: a peer's finish in | **0xFDF00** | its id (rec+4.. msg+4) into the session's results table 0x5A3490 (0x50 each, count 0x5A3710; **a second one from the same id is dropped**); P = 0x1B8170(id); **0x102F60** (eax P+0x6F0's S, ecx rec) unpacks; **0x18E350**(P+0x6F0, end = rec+4): the network racer finishes with the owner's time |
+| online: place from times | 0x76470 / 0x2B610 | 0x2B610 ranks the table's times (+0x1C) with ours (RS0+0xC) via qsort 0x2437D0 (cmp 0x2B4C0); 0x76470 writes the place to [0x73B5B0] (S+0) and [0x73BBB0] (RS+0), then 0x62170 |
+| host changed | 0xFD0C0 -> mode +0x80 (online 0x29C00) | [0x572D10] the host id, [0x572D08] ours; SR7's policy sends +0x80 to the online object |
+
+So in the career base each copy places its racers in the order their
+finishes reach it, and the other human's 0xC goes out only at the post-race
+(the online object's state 7): in p1gate5 each copy said its own human was 1st.
+
+### The design (coded)
+
+1. **Human finishes**: at the local human's finish (R0+0x134C == 3) each copy
+   calls the title's **0x2A870**: its result goes to the partner now, whose
+   0xFDF00 finishes our network racer with our time. The post-race's second
+   send is dropped by 0xFDF00 (same id).
+2. **Host's rivals finish**: the host builds each rival's result with
+   **0x102EE0** on its RS and sends it (TKAI v2 kind 4, `idx, 48 bytes`, 10 Hz
+   until acked); the guest finishes its proxy as 0xFDF00 does, **0x102F60 +
+   0x18E350(proxy, end)** (the proxy's P is a copy of the host's: no id of its
+   own, so not through 0xFDF00).
+3. **Referee on the host** (coop.h `coop_board`, unit-tested): owner-stamped
+   times (RS+0xC). Racer X is final when every other racer has finished, or its
+   owner's clock has passed X's time (the host: its unfinished racers' S+0xC;
+   the guest: TKAI kind 5 at 10 Hz, its human's S+0xC), or its owner left.
+   Place = 1 + finished racers ahead (normal end first, then time, then index).
+4. **RESULT** (coop.c, side channel, own resend slot beside PICK/RIVAL/MEDAL,
+   acked by sequence): `race, seq, final bits, places[6]`; a final place never
+   changes on the guest.
+5. **Places written** on both copies to S+0 and RS+0 of every finished racer
+   with a final place, as 0x76470 does.
+6. **The career waits** (coopsr7.c slot +0x08): career Race racing, local
+   human finished, place not final -> instead of 0x248D0: every racer's
+   0x1938F0 and the session tick (what 0x248D0 runs at its end), so the AI and
+   the score objects go on. Then 0x248D0 runs: **0x62170 makes the medal from
+   the shared place**, its results screen lists the racers with the shared
+   places.
+7. coopwt's MEDAL exchange uses the shared place (no medal before it), then the
+   better-of-two (Tanguy) as before.
+8. **Host leaves mid-race** (guest): the host's P gone, or [0x572D10] became our
+   id, before our place is final -> no RESULT, the career's results never run
+   (no 0x62170, no medal), coopwt sends no MEDAL and writes nothing.
+   **Not coded yet: ending the race** (see open items). Guest leaves (host):
+   its racer never finishes, the host's places settle, the host's race goes on.
+
+### Checks for the first run (`TAKEDAWN_COOP_SYNC=1`, 1 lap)
+
+- `[RESULT] ... our result sent by 0x2A870 (1)` on both; on the other copy the
+  partner's racer finishes (0xFDF00): `[RESULT] host: racer 1 finished: time ...`.
+- The host's 4 rivals: `host: racer k finished` then `guest: the host's racer k finished`.
+- `[RESULT] the career's results wait`, then `the place is in after n held frames`; then
+  `[SR7] flow state 210` (the results screen) and the medal lines.
+- `racer i: place p (this copy had q)` on both, p the same for every i.
+- 0x2A870's tail: when [0x464334] is set it evaluates the profile and calls
+  0x62620 early: check it is 0 in a co-op race.
+- 0x5A3490 at the race start: if the lobby's entries stay (0x6B2E0 fills them
+  for the stay-together standings), 0xFDF00 drops even the first 0xC and the
+  partner's racer never finishes: log 0x5A3710 at the start.
+- The results screen: every racer listed, places as in the log, on both.
+
+### Open
+
+- **Ending the guest's race when the host leaves**: the title's online race
+  migrates the host (0xFD0C0 -> +0x80) and goes on. Find the online race's own
+  quit (pause menu Quit online, or the "connection interrupted" exit) with the
+  flow trace and call it at the abandon line. Test: guest alone after the host
+  quits mid-race, `TAKEDAWN_COOP_TEST_HOSTQUIT=s` to add.
+- Unit tests for the TKAI kinds 4 / 5 codec (glue today).
+
+### Removing the local rivals when phase 4 passes (one step, plan)
+
+- coopwt.c `bo3_coopwt_ai`: drop the v1 return (`CW_AI` rivals each copy runs
+  for itself) and `CW_AI`; with the career base, the host's rivals only.
+- coopsync.c `bo3_sync_on`: on whenever co-op is (keep the switch only as
+  `TAKEDAWN_COOP_SYNC=0` in development builds, out of release builds).
+- online.c `bo3_coop_racers`: the AI append keeps only the host path (the
+  event's cars, `bo3_coopwt_rivals`); player 1's car / colour fallback goes;
+  `TAKEDAWN_COOP_AI` stays a test switch.
+- coopsr7.c: the career base is the only co-op path (no `bo3_coopwt_career` = 0
+  case for a co-op game).
+- coop.h `COOP_VERSION` 2; a v1 partner's HELLO -> `CE_OLD`, shown to both as
+  "update Takedawn" (statustext), no race with mixed versions; tests/coop
+  `test_old_client` for 1 vs 2.
+- coopwt.h / coop.h comments, CHANGELOG, this README's v1 notes marked history.
