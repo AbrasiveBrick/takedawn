@@ -707,7 +707,7 @@ extern void sub_00197A20(void);
 extern void sub_0010DFD0(void);
 static void test_td(void)
 {
-    static int secs = -2;
+    static int secs = -2, humans;
     static unsigned long long t0;
     static uint32_t race_done = 0xFFFFFFFFu, t0_race = 0xFFFFFFFFu;
     uint32_t nr = MEM32(NRACERS), me, i, best = 0, A, V, car;
@@ -715,6 +715,7 @@ static void test_td(void)
     if (secs == -2) {
         const char *e = getenv("TAKEDAWN_COOP_TEST_TD");
         secs = e && *e ? atoi(e) : -1;
+        humans = e && strchr(e, 'h') != NULL;      /* "20h": the guest's car hit by the host's (run 4) */
     }
     if (secs < 0 || race_done == s_race_id || MEM32(P1_PHASE) != 2u)
         return;
@@ -731,8 +732,9 @@ static void test_td(void)
         float dx, dy, dz, d;
         if (i == me || !ok_va(R) || !ok_va(G))
             continue;
-        if (s_role == 1 ? MEM32(R + 0x1920u) != 1u : remote_p((int)i) == 0 || i == 0u)
-            continue;                               /* the host: its AI; the guest: proxies */
+        if (humans ? s_role == 1 || i != 0u
+                   : s_role == 1 ? MEM32(R + 0x1920u) != 1u : remote_p((int)i) == 0 || i == 0u)
+            continue;                               /* the host: its AI; the guest: proxies (or the host's car) */
         dx = MEMF(R + 0x40u) - MEMF(G + 0x40u);
         dy = MEMF(R + 0x44u) - MEMF(G + 0x44u);
         dz = MEMF(R + 0x48u) - MEMF(G + 0x48u);
@@ -742,7 +744,7 @@ static void test_td(void)
             best = i;
         }
     }
-    if (!best)
+    if (!best && !(humans && bd < 120.f * 120.f))
         return;
     race_done = s_race_id;
     A = MEM32(RACERS + 4u * (s_role == 1 ? me : best));

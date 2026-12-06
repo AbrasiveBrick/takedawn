@@ -663,7 +663,8 @@ TAKEDAWN_COOP_TEST_TD=s (not in release builds), on either copy, once a
 race, from s seconds of racing: the first car within 120 units gets the
 title's last-hit-by (0x197A20) and the title's crash (0x10DFD0, no info).
 On the host: the nearest AI, hit by the guest's car. On the guest: its own
-car, hit by the nearest proxy.
+car, hit by the nearest proxy. `=sh` (the guest only): its own car hit by the host's
+car, when within 120 units (run 4).
 
 1. Forced, guest on AI: host TAKEDAWN_COOP_TEST_TD=20. Pass: host "judged
    here" racer 1 on k about 1 s after the crash; guest "takedown applied"
@@ -676,6 +677,22 @@ car, hit by the nearest proxy.
    each racer's takedown count (S+0x68) equal on both copies at the finish.
 4. Two humans, regression: a ram between the humans still credits once on
    each copy (the record's flag), now judged on the victim's copy only.
+
+### Results (2026-12-06, build/coop-runs/td*, videos ~/Videos/takedawn-coop-tests/)
+
+1. td1: pass. 2. td2: pass (also two natural AI-on-AI takedowns judged on
+   the host, applied on the guest).
+3. td3b (3 races): pass; 3 natural takedowns, each judged once on the owner
+   and applied once; NOT applied 0, refused 0; each racer's S+0x68 equal on
+   both copies (the 5 s `[SYNC]` line, "takedowns of r:n"). td3 before it
+   stopped after race 1: the test lobby told the guest "full" for its own
+   race (fixed in aries_server.c: a racer of it is told "racing").
+4. td4, td4b, td4c (`TAKEDAWN_COOP_TEST_TD=3h` on the guest: the host's car
+   on the guest's): td4b / td4c pass (the guest judges, the title's flag
+   0x1906D0, the host applies it once from the record, 0x199160 from
+   0x102E8F); **td4 failed**: the guest judged, the host never credited
+   (not traced; 1 of 3). Watch for it in later runs (TAKEDAWN_COOP_TRACE=1
+   traces 0x1906D0 / 0x190700).
 
 ### Open (to dig, not to settle)
 
