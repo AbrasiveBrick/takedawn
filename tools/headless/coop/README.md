@@ -603,14 +603,14 @@ as the title has it: the crasher's aftertouch (S+0x4F0[victim] with a local
 human attacker) is judged by the crasher's copy, which alone sees it; its
 verdict goes to the victim's owner.
 
-The owner's verdict goes to the other copy for every pair but the two humans
-(the title's record already carries those). Its contacts too: each copy
+The owner's verdict goes to the other copy for every pair, the two humans
+included (see "td4" below: the title's record flag alone can be lost). Its contacts too: each copy
 reports the hits its own car made on a car the other copy owns, so the
 owner's judge has both views, as the title does for two humans.
 
 | pair (attacker on victim) | judged on | carried by |
 |---|---|---|
-| host on guest, guest on host | the victim's copy | the title's record (rec+0x2D), unchanged |
+| host on guest, guest on host | the victim's copy | verdict to the other copy, and the title's record (rec+0x2D) as before; 0x199160 credits whichever lands first |
 | guest on AI k | host (AI k crashes there) | verdict host -> guest |
 | AI k on guest | guest | verdict guest -> host |
 | host on AI k, AI on host, AI j on AI k | host | verdict host -> guest |
@@ -691,8 +691,34 @@ car, when within 120 units (run 4).
    on the guest's): td4b / td4c pass (the guest judges, the title's flag
    0x1906D0, the host applies it once from the record, 0x199160 from
    0x102E8F); **td4 failed**: the guest judged, the host never credited
-   (not traced; 1 of 3). Watch for it in later runs (TAKEDAWN_COOP_TRACE=1
-   traces 0x1906D0 / 0x190700).
+   (1 of 3). Cause, from the code (fix below):
+
+   - The title's hit flags (P+0x4D8D / P+0x4D93) ride **one** record:
+     0x102B20 clears them right after each send (0x102799), and 0x104600
+     packs one flag per record.
+   - On the receiver, 0x100F10 applies a new record through 0x101610 ->
+     0x102B70 only while the network car is not crashed. While it is crashed
+     (car +0x210) and the record says so (+0x2C bit 2), the record goes to the
+     **crash replay ring** instead (0x1011E0: P+0x176C, 16 x 0x240, write
+     index P+0x3B6C), and the per-peer tail 0x101FF0 replays it later:
+     0x101260 picks the ring record whose sequence (+0x26) is **exactly** the
+     replay's (0x101450 - P+0x5E0 - [0x3EC0E8]) and drops every older one
+     unapplied; 0x101AF0 -> 0x101480 -> 0x102B70 applies it only while the
+     car is still crashed (+0x210, racer +0x1A24).
+   - The guest's verdict comes 1 s after its crash (0x197340's wait), with
+     the guest's car still crashed: the flag's record always takes the ring.
+     td4b's host shows it (0x102B70 71 -> 94 calls while 0x101610 stayed at
+     65: the extra ones are 0x101480's). When the replay's sequence steps
+     past that record (a frame that advances it by 2, a record that arrives
+     after its slot), or the crash ends first, the flag is gone. In the title
+     both copies judge two humans, so a lost flag rarely shows; with the
+     owner-only rule it is the host's only credit.
+   - Fix (coopsync.c): the owner's verdict between the two humans also goes
+     on the acked events, like every other pair; the title's record flag
+     stays. 0x199160 credits whichever lands first and refuses the other
+     (the victim's +0x15D6); the event's side logs `already credited by the
+     title's record` when the flag won. Rerun run 4 (td4 x3): the host
+     credits every time, by the record or the event.
 
 ### Open (to dig, not to settle)
 
