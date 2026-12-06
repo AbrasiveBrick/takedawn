@@ -285,7 +285,10 @@ int bo3_coopwt_request(uint32_t *mode, uint32_t *lo, uint32_t *hi)
     s_creating = 0;
     if (!e)
         return 0;
-    *mode = (uint32_t)bo3_coop_mode(e->type);
+    /* the game is an online Single Race (mode 0) whatever the event: each copy
+     * runs the event's own career mode in it (coopsr7.c), never the online
+     * Road Rage (mode 1) */
+    *mode = 0;
     *lo = (uint32_t)e->track_key;
     *hi = (uint32_t)(e->track_key >> 32);
     /* the HELLO waits for the partner (its 5 s clock with it) */

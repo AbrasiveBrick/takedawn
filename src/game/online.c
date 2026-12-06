@@ -55,6 +55,7 @@
 #include "coopsr7.h"                /* spike SR7 (a test switch) */
 #include "coopsr1.h"                /* spike SR1 (a test switch) */
 void bo3_trace_flip(void);          /* tests: SR4 / SR5 (cooptrace.c) */
+void bo3_aiwatch_flip(void);
 void bo3_sr3_racers(uint32_t world); /* spike SR3 (coopsr3.c) */
 void bo3_sr3_flip(void);
 void bo3_sr6_flip(void);            /* spike SR6 (coopsr6.c) */
@@ -1152,6 +1153,7 @@ void bo3_online_flip(void)
 {
     bo3_sr7_peek();                 /* tests: TAKEDAWN_COOP_PEEK (coopsr7.h), offline too */
     bo3_trace_flip();               /* tests: TAKEDAWN_COOP_TRACE (cooptrace.c) */
+    bo3_aiwatch_flip();             /* tests: TAKEDAWN_COOP_AIWATCH (cooptrace.c) */
     if (!xnet_hle_started())
         return;
     lobby_watch();

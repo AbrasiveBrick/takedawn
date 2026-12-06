@@ -101,3 +101,35 @@ void bo3_trace_flip(void)
         xnet_hle_log("%s", line);
     }
 }
+
+/* TAKEDAWN_COOP_AIWATCH=1 (tests, offline too): each AI racer's active flag
+ * (+0x19A8), state (+0x1978), its car's height, logged when they change */
+void bo3_aiwatch_flip(void)
+{
+    static int on = -1;
+    static uint32_t last[6];
+    uint32_t nr, i;
+    if (on < 0) {
+        const char *e = TR_BUILT ? getenv("TAKEDAWN_COOP_AIWATCH") : NULL;
+        on = e && *e && *e != '0';
+    }
+    if (!on || !g_xbox_mem_offset)
+        return;
+    nr = MEM32(0x0073A4ACu);
+    for (i = 0; i < nr && i < 6u; i++) {
+        uint32_t R = MEM32(0x0073A4B8u + 4u * i), veh, m, v;
+        float y = 0.f;
+        if (R < 0x10000u || R >= 0x04000000u || MEM32(R + 0x1920u) != 1u)
+            continue;
+        veh = MEM32(R + 0x2440u);
+        m = veh >= 0x10000u && veh < 0x04000000u ? MEM32(veh + 0x204u) : 0;
+        if (m >= 0x10000u && m < 0x04000000u)
+            memcpy(&y, (const void *)XBOX_PTR(m + 0x34u), 4);
+        v = MEM8(R + 0x19A8u) | (MEM32(R + 0x1978u) & 0xFFu) << 8 | (y < -1000.f ? 1u : 0u) << 16;
+        if (v != last[i]) {
+            last[i] = v;
+            xnet_hle_log("[AIWATCH] racer %u: active %u, state %u, %s (y %.0f); frame %u", i, MEM8(R + 0x19A8u),
+                         MEM32(R + 0x1978u), y < -1000.f ? "parked" : "on the road", (double)y, MEM32(0x004A20A4u));
+        }
+    }
+}
