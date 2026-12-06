@@ -494,6 +494,62 @@ RACE_SECS 200-240).
   velocity within 0.01; the 3 control bytes round-trip; the crash flag rides
   (+0x2C).
 
+## Road Rage rivals: how the career brings them in (static reading, 2026-12-06)
+
+Symptom (phase 2 runs): in a co-op career Road Rage every rival stays parked
+(+0x19A8 0, far below the road) for the whole race. Read from the PAL
+text.asm and default.xbe .rdata; not run yet.
+
+**The mode base class has 68 slots (0x00..0x10C), not 65.**
+
+| slot | Road Rage 0x3A9A98 | Race 0x3AA450 | online 0x3A9F50 | its only caller |
+|---|---|---|---|---|
+| +0x104 | 0x15680 (al = 1, ret 8) | 0x15680 | 0x1AA10 | 0x279D8 in +0xE0 (0x27990) |
+| +0x108 | 0x15690 (state +0x40 == 2) | 0x15690 | 0x1AA30 | 0x278D5 in +0x0C (0x278D0) |
+| +0x10C | **0x25910, the rival spawner** | 0 (never called) | 0x1AD30 | 0x25716 in the RR update (0x25460) |
+
+coopsr7.c gave the career object a 65-entry vtable (title_alloc(65 * 4)), so
+the career's own self-calls through [this] + 0x104 / 0x108 / 0x10C read past
+it, and the recomp skips a target that is not code (recomp_manual.c
+recomp_icall_not_code_log: "[ICALL] target 0x... is not code"). The spawner
+never runs: that is the parked rivals. +0x0C and +0xE0 lost their +0x108 /
++0x104 answers in Race too. Fix (this branch, untested): BO3_SR7_SLOTS 68,
+the three slots career only (policy c), stack bytes 8, 0, 0.
+
+**Start.** The RR's +0x6C (0x25FB0, after the base 0x242F0) parks every AI:
+for each racer +0x16C8 = 1, then for AI (+0x1920 == 1) +0x19A8 = 0 and the
+racer's vtable +0x20(0), +0x16C8 = 0 (alive count [0x73A4B4] back down).
+
+**The RR update (0x25460)**, state +0x40: 1 starting (rolling start: go
++0x1C, then state 2 when the clock [0x60ED30] passes [0x73B830]); 2 racing:
+while some human is not done (human +0x148D.. != 3), 0x23EF0 then
+**[this] + 0x10C every frame**; all done: state 3, results 0x62170.
+
+**The spawner 0x25910** (this = the RR object), for each AI i (array
+0x73F4A0, stride 0x2470, count [0x73A4D4]):
+- skipped while the AI is crashing (+0x18FA);
+- its human: 0x73A4E0 + 0x27E0 * [[AI + 0x2440] + 0x1554] (racer 0 if
+  [0x73A4D0] is 0); on a point-to-point ([0x73A4A8]) nothing near the end
+  (human +0x18D0 >= [0x73A498] - 30);
+- **not in the race** (+0x19A8 0) and +0x16C8 0: once [0x60ED30] > 5.0 * i
+  (one human; 5.0 * (i / 2) when [0x73A4D0] != 1) it is placed 30 track nodes
+  ahead of its human (0x171790 with human +0x18D0 + 30, then 0x242B0), +0x16C8
+  = 1 ([0x73A4B4]++), +0x16C4 = 1.0, its car's vtable +0x0C, +0x19A8 = 1 and
+  the racer's vtable +0x20(1);
+- **in the race**: with 4 s between moves (mode + 0x50[idx], idx AI
+  +0x19BC), placed 30 nodes ahead (more than 140 behind, car +0x1558 == 3)
+  or 30 nodes back (car +0x1558 == 2, beyond -160) of its human.
+- A takedown (+0x5C 0x25F30 -> 0x261C0) or crash (+0x4C 0x25C60) of an AI
+  takes +0x16C8 to 0, so the spawner brings it back the same way.
+
+For synced rivals: the host's spawner is the title's own way in, and runs
+again with the 68-slot table. On the guest, if the proxies sit in the AI
+array at 0x73F4A0, its own spawner would move them too: keep +0x10C for the
+host (the guest's career object answers it with nothing) or keep the proxies
+out of that array. Worth checking: what [0x73A4D0] (humans) is in co-op on
+each copy (it sets the 5 s or 5 s per pair spacing) and which human each AI
+targets ([AI + 0x2440] + 0x1554).
+
 ## Phase 3: takedowns judged by the victim's owner (plan and code, 2026-12-06)
 
 Static reading (PAL text.asm + default.xbe) and code on branch
