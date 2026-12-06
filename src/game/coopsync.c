@@ -84,7 +84,7 @@ static volatile uint32_t s_ev_in_n;
 static uint32_t s_ev_seen;
 static volatile uint32_t s_race_id;
 static volatile long s_ev_sent, s_ev_applied, s_ev_old, s_td_skipped, s_td_judged, s_td_agreed, s_td_refused;
-static unsigned long long s_hit_last[5][6][6];      /* a repeated hit, at most every 250 ms */
+static unsigned long long s_hit_last[6][6][6];      /* a repeated hit, at most every 250 ms */
 extern void sub_00102B70(void);
 extern void bo3_trace_call(int id, void (*gen)(void));   /* cooptrace.c: counts, then runs it */
 extern int bo3_res_take(const void *buf, int len);
@@ -540,7 +540,11 @@ void bo3_sync_peer_tick(void (*gen)(void))
         proxy_tail(k);
 }
 
-static const char *const k_ev_name[5] = { "takedown", "slam", "slam (2)", "shunt", "contact" };
+/* 0-4 the title's event types (0x102B70); 5 ours: a Road Rage takedown of the
+ * other human that the victim's copy counted (bo3_sync_rr_takedown) */
+#define EV_RR_PARTNER 5
+static const char *const k_ev_name[6] = { "takedown", "slam", "slam (2)", "shunt", "contact", "road rage partner takedown" };
+static void rr_partner_apply(int att, int vic);
 
 static unsigned long long mono_ms(void)
 {
@@ -553,9 +557,9 @@ static unsigned long long mono_ms(void)
 static void ev_push(int type, int att, int vic)
 {
     sync_ev *e;
-    if (type < 0 || type > 4 || att < 0 || att > 5 || vic < 0 || vic > 5)
+    if (type < 0 || type > EV_RR_PARTNER || att < 0 || att > 5 || vic < 0 || vic > 5)
         return;
-    if (type) {
+    if (type && type != EV_RR_PARTNER) {
         unsigned long long now = mono_ms();
         if (now - s_hit_last[type][att][vic] < 250)
             return;
@@ -602,8 +606,12 @@ static void ev_apply(int type, int att, int vic)
 {
     uint32_t P, st, args[2], nr = MEM32(NRACERS), V, before = 0, after = 0;
     int didit, racer;
-    if (att < 0 || vic < 0 || (uint32_t)att >= nr || (uint32_t)vic >= nr || att == vic || type > 4)
+    if (att < 0 || vic < 0 || (uint32_t)att >= nr || (uint32_t)vic >= nr || att == vic || type > EV_RR_PARTNER)
         return;
+    if (type == EV_RR_PARTNER) {
+        rr_partner_apply(att, vic);
+        return;
+    }
     if ((P = remote_p(vic)) != 0) {
         didit = 0;
         racer = att;
@@ -826,39 +834,91 @@ static void sync_hit(int which, void (*gen)(void))
  *   half, the proxy's +0x16C8 / +0x16C4 and 0x73A4B4 kept as they were (the
  *   host runs the victim's half on the AI itself for this same takedown).
  * Called once per takedown on each copy: the judge's 0x199160 on one, the
- * verdict's (0x102B70 -> 0x199160) on the other. Two humans: left as the
- * title has it (README "Road Rage: the guest's takedowns"). */
+ * verdict's (0x102B70 -> 0x199160) on the other.
+ *
+ * Two humans (Tanguy, 2026-12-06: a partner takedown counts, as the title
+ * has it). 0x25F30's other branch: a human victim (kind 0) whose damage meter
+ * +0x16C4 (1.0 full at the RR start 0x25FB0, worn by 0x23D30) is below 0.3
+ * -> 0x261C0 with the attacker: the victim is wrecked (+0x16C8 to 0, at
+ * 0 the mode's +0x4C: 0x18E350(4 / 5), [0x60ED34] = 5) and the attacker
+ * counts. Only the victim's copy has the meter and runs that branch (there
+ * the attacker, the other human, is kind 2, which the branch does not ask
+ * about): it counts on the attacker's racer there, then sends
+ * EV_RR_PARTNER; the attacker's copy runs 0x261C0's attacker half for its
+ * own human (rr_partner_apply), the victim's half being the victim's copy's.
+ * Whichever copy judged the takedown (the victim's, or the attacker's
+ * aftertouch through the verdict), 0x25F30 runs once on the victim's copy. */
 extern void sub_000261C0(void);
-static long s_rr_counted;
+static long s_rr_counted, s_rr_partner;
+
+#define STAGE     0x004D5690u       /* the stage; + 0x1B8 its mode object */
+#define RR_MODE   0x004D4F48u       /* the career's Road Rage object */
+
+/* 0x261C0's attacker half only: the victim's +0x16C8 at 0 for the call (no
+ * wreck, no alive count), then the victim's +0x16C8 / +0x16C4 and 0x73A4B4
+ * put back: the victim's half belongs to the copy that owns it */
+static void rr_attacker_half(uint32_t mode, uint32_t V, uint32_t A)
+{
+    uint32_t in_race = MEM32(V + 0x16C8u), meter = MEM32(V + 0x16C4u), alive = MEM32(ALIVE), args[1];
+    args[0] = A;
+    MEM32(V + 0x16C8u) = 0;
+    call_regs(sub_000261C0, V, mode, 0, args, 1);
+    MEM32(V + 0x16C8u) = in_race;
+    MEM32(V + 0x16C4u) = meter;
+    MEM32(ALIVE) = alive;
+}
 
 void bo3_sync_rr_takedown(void (*gen)(void))
 {
     uint32_t mode = g_ecx, V = MEM32(g_esp + 4u), A = MEM32(g_esp + 8u), args[1];
-    int vi, ai;
+    int vi, ai, partner = 0;
+    if (s_role != 0 && ok_va(V) && ok_va(A) && MEM32(V + 0x1920u) == 0u && MEM32(A + 0x1920u) == 2u
+        && (int8_t)MEM8(A + 0x19BCu) <= 1 && MEMF(V + 0x16C4u) < 0.3f)
+        partner = 1;                                /* 0x25F95's test, before 0x261C0 wears the meter */
     gen();
     if (s_role == 0 || !ok_va(mode) || !ok_va(V) || !ok_va(A))
         return;
     vi = (int8_t)MEM8(V + 0x19BCu);
     ai = (int8_t)MEM8(A + 0x19BCu);
     args[0] = A;
-    if (s_role == 1 && MEM32(V + 0x1920u) == 1u && MEM32(A + 0x1920u) == 2u && ai == 1) {
+    if (partner) {
+        s_rr_partner++;
+        xnet_hle_log("[SYNC] %s: road rage takedown racer %d on racer %d (the other human) counted here (0x261C0: "
+                     "racer %d meter %.2f in race %d); frame %u", s_role == 1 ? "host" : "guest", ai, vi, vi,
+                     (double)MEMF(V + 0x16C4u), (int)MEM32(V + 0x16C8u), MEM32(FRAME));
+        ev_push(EV_RR_PARTNER, ai, vi);
+    } else if (s_role == 1 && MEM32(V + 0x1920u) == 1u && MEM32(A + 0x1920u) == 2u && ai == 1) {
         call_regs(sub_000261C0, V, mode, 0, args, 1);
         s_rr_counted++;
         xnet_hle_log("[SYNC] host: road rage takedown racer %d on racer %d counted (0x261C0: racer %d in race %d, "
                      "alive %d; racer %d count %u); frame %u", ai, vi, vi, (int)MEM32(V + 0x16C8u), (int)MEM32(ALIVE),
                      ai, MEM32(A + 0x113Cu), MEM32(FRAME));
     } else if (s_role == 2 && MEM32(V + 0x1920u) == 2u && MEM32(A + 0x1920u) == 0u && vi >= 2 && remote_p(vi) != 0) {
-        uint32_t in_race = MEM32(V + 0x16C8u), hit = MEM32(V + 0x16C4u), alive = MEM32(ALIVE);
-        MEM32(V + 0x16C8u) = 0;                     /* the victim's half: the host's */
-        call_regs(sub_000261C0, V, mode, 0, args, 1);
-        MEM32(V + 0x16C8u) = in_race;
-        MEM32(V + 0x16C4u) = hit;
-        MEM32(ALIVE) = alive;
+        rr_attacker_half(mode, V, A);               /* the victim's half: the host's */
         s_rr_counted++;
         xnet_hle_log("[SYNC] guest: road rage takedown racer %d on racer %d counted (0x261C0: racer %d count %u, "
                      "takedowns %u, step %d); frame %u", ai, vi, ai, MEM32(A + 0x113Cu), MEM32(A + 0x1138u),
                      (int)MEM32(A + 0x1144u), MEM32(FRAME));
     }
+}
+
+/* EV_RR_PARTNER in: the other copy's human was wrecked by a takedown of ours
+ * in Road Rage, counted there; the attacker half here, for our human */
+static void rr_partner_apply(int att, int vic)
+{
+    uint32_t mode = ok_va(MEM32(STAGE)) ? MEM32(MEM32(STAGE) + 0x1B8u) : 0;
+    uint32_t A = MEM32(RACERS + 4u * (uint32_t)att), V = MEM32(RACERS + 4u * (uint32_t)vic);
+    if (mode != RR_MODE || !ok_va(A) || !ok_va(V) || MEM32(A + 0x1920u) != 0u || MEM32(V + 0x1920u) != 2u) {
+        xnet_hle_log("[SYNC] %s: road rage partner takedown racer %d on racer %d not counted (mode %08x, kinds %d / %d)",
+                     s_role == 1 ? "host" : "guest", att, vic, mode, ok_va(A) ? (int)MEM32(A + 0x1920u) : -1,
+                     ok_va(V) ? (int)MEM32(V + 0x1920u) : -1);
+        return;
+    }
+    rr_attacker_half(mode, V, A);
+    s_rr_partner++;
+    xnet_hle_log("[SYNC] %s: road rage partner takedown racer %d on racer %d counted (the victim's copy's; racer %d "
+                 "count %u, takedowns %u, step %d); frame %u", s_role == 1 ? "host" : "guest", att, vic, att,
+                 MEM32(A + 0x113Cu), MEM32(A + 0x1138u), (int)MEM32(A + 0x1144u), MEM32(FRAME));
 }
 
 void bo3_sync_slam(void (*gen)(void)) { sync_hit(1, gen); }
@@ -871,13 +931,18 @@ void bo3_sync_contact(void (*gen)(void)) { sync_hit(4, gen); }
  * (0x197A20) and the title's crash (0x10DFD0), once. On the host: the
  * nearest AI, hit by the guest's car (the host judges, the guest gets the
  * verdict: count, boost, banner). On the guest: its own car, hit by the
- * nearest proxy (the guest judges, the host gets the verdict). */
+ * nearest proxy (the guest judges, the host gets the verdict).
+ * "<s>h", on either copy: its own car, hit by the other human's car (the
+ * victim's copy judges). "<s>hw": the same with its own Road Rage damage
+ * meter (+0x16C4) worn to 0.2 first, so that 0x25F30's human-victim test
+ * (meter < 0.3) holds: the partner takedown that counts in Road Rage (and
+ * wrecks the victim, as in the title). */
 #if SYNC_BUILT && !defined(BO3_RELEASE_BUILD)
 extern void sub_00197A20(void);
 extern void sub_0010DFD0(void);
 static void test_td(void)
 {
-    static int secs = -2, humans;
+    static int secs = -2, humans, worn;
     static unsigned long long t0;
     static uint32_t race_done = 0xFFFFFFFFu, t0_race = 0xFFFFFFFFu;
     uint32_t nr = MEM32(NRACERS), me, i, best = 0, A, V, car;
@@ -885,7 +950,8 @@ static void test_td(void)
     if (secs == -2) {
         const char *e = getenv("TAKEDAWN_COOP_TEST_TD");
         secs = e && *e ? atoi(e) : -1;
-        humans = e && strchr(e, 'h') != NULL;      /* "20h": the guest's car hit by the host's (run 4) */
+        humans = e && strchr(e, 'h') != NULL;      /* "20h": our car hit by the other human's (run 4) */
+        worn = e && strchr(e, 'w') != NULL;        /* "20hw": Road Rage, our meter worn first */
     }
     if (secs < 0 || race_done == s_race_id || MEM32(P1_PHASE) != 2u)
         return;
@@ -896,13 +962,13 @@ static void test_td(void)
     }
     if (mono_ms() - t0 < (unsigned long long)secs * 1000ull)
         return;
-    me = 1;                                         /* the guest's car on both copies */
+    me = humans && s_role == 1 ? 0u : 1u;          /* the guest's car on both copies; "h": our own */
     for (i = 0; i < nr && i < 6u; i++) {
         uint32_t R = MEM32(RACERS + 4u * i), G = MEM32(RACERS + 4u * me);
         float dx, dy, dz, d;
         if (i == me || !ok_va(R) || !ok_va(G))
             continue;
-        if (humans ? s_role == 1 || i != 0u
+        if (humans ? i != 1u - me
                    : s_role == 1 ? MEM32(R + 0x1920u) != 1u : remote_p((int)i) == 0 || i == 0u)
             continue;                               /* the host: its AI; the guest: proxies (or the host's car) */
         dx = MEMF(R + 0x40u) - MEMF(G + 0x40u);
@@ -917,14 +983,19 @@ static void test_td(void)
     if (!best && !(humans && bd < 120.f * 120.f))
         return;
     race_done = s_race_id;
-    A = MEM32(RACERS + 4u * (s_role == 1 ? me : best));
-    V = MEM32(RACERS + 4u * (s_role == 1 ? best : me));
+    A = MEM32(RACERS + 4u * (s_role == 1 && !humans ? me : best));
+    V = MEM32(RACERS + 4u * (s_role == 1 && !humans ? best : me));
     /* the AI's car (racer + 0x2440); the guest's own: player car [R + 0x27D0]
      * (0x6681A0 + i x 0x4AD0, as 0x197730 finds it) */
-    car = s_role == 1 ? MEM32(V + 0x2440u) : 0x006681A0u + MEM32(V + 0x27D0u) * 0x4AD0u;
+    car = s_role == 1 && !humans ? MEM32(V + 0x2440u) : 0x006681A0u + MEM32(V + 0x27D0u) * 0x4AD0u;
     if (!ok_va(car)) {
-        xnet_hle_log("[SYNC] test takedown: racer %u has no car", s_role == 1 ? best : me);
+        xnet_hle_log("[SYNC] test takedown: racer %u has no car", s_role == 1 && !humans ? best : me);
         return;
+    }
+    if (worn && humans && MEMF(V + 0x16C4u) > 0.2f) {
+        xnet_hle_log("[SYNC] test takedown: racer %d's road rage meter %.2f -> 0.20", (int8_t)MEM8(V + 0x19BCu),
+                     (double)MEMF(V + 0x16C4u));
+        MEMF(V + 0x16C4u) = 0.2f;
     }
     xnet_hle_log("[SYNC] test takedown: racer %d hits racer %d (%.0f units), then its crash; frame %u",
                  (int8_t)MEM8(A + 0x19BCu), (int8_t)MEM8(V + 0x19BCu), (double)__builtin_sqrtf(bd), MEM32(FRAME));
@@ -978,9 +1049,9 @@ void bo3_sync_flip(void)
             char line[400];
             int o = snprintf(line, sizeof line, "[SYNC] %s: sent %ld, got %ld, applied %ld; events out %u acked %u, in %u, "
                              "datagrams %ld, old race %ld; takedowns judged %ld, left to the owner %ld, verdicts applied %ld "
-                             "refused %ld, road rage counted %ld", s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied,
+                             "refused %ld, road rage counted %ld, partner %ld", s_role == 1 ? "host" : "guest", s_sent, s_got, s_applied,
                              s_out_next - 1u, s_out_acked, s_in_next - 1u, s_ev_sent, s_ev_old, s_td_judged, s_td_skipped,
-                             s_td_agreed, s_td_refused, s_rr_counted);
+                             s_td_agreed, s_td_refused, s_rr_counted, s_rr_partner);
             for (k = 0; k < 6 && o < (int)sizeof line - 20; k++) {
                 uint32_t S = s_score[k], A = ok_va(S) ? MEM32(S + 0xC8u) : 0;
                 if (ok_va(A) && (int8_t)MEM8(A + 0x19BCu) == k)
