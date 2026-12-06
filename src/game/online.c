@@ -60,6 +60,7 @@ void bo3_sr3_racers(uint32_t world); /* spike SR3 (coopsr3.c) */
 void bo3_sr3_flip(void);
 void bo3_sr6_flip(void);            /* spike SR6 (coopsr6.c) */
 void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const uint64_t *keys, const uint8_t *colours);   /* phase 2 (coopsync.c) */
+void bo3_sync_tx_note(int len);  /* rival accuracy stats, TAKEDAWN_COOP_RXSTATS (coopsync.c) */
 void bo3_sync_flip(void);
 void bo3_res_flip(void);            /* phase 4 (coopresult.c) */
 #include "languages.h"
@@ -835,6 +836,7 @@ static int xnet(uint32_t va)
         r = xnet_hle_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
                 ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5), &e);
         bo3_sr7_count_send(r);
+        bo3_sync_tx_note((int)ARG(2));
         wsa_ret((uint32_t)r, e, 24);
         return 1;
     }

@@ -311,6 +311,11 @@ extern void sub_001906D0_gen(void);
 extern void sub_00190700_gen(void);
 void sub_001906D0(void) { bo3_trace_call(9, sub_001906D0_gen); }   /* region: PAL only */
 void sub_00190700(void) { bo3_trace_call(10, sub_00190700_gen); }   /* region: PAL only */
+/* rival accuracy (../coopsync.c): the guest's proxies through the title's
+ * per-peer tail, right after the host's P */
+extern void bo3_sync_peer_tick(void (*gen)(void));
+extern void sub_00101FF0_gen(void);
+void sub_00101FF0(void) { bo3_sync_peer_tick(sub_00101FF0_gen); }   /* region: PAL only */
 
 /* Spike SR3 (synced rivals): the other player's car record, then its twin's
  * copy (../coopsr3.c, TAKEDAWN_COOP_SR3). PAL only. */

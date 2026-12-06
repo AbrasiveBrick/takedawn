@@ -51,7 +51,8 @@ extern void sub_0005F250(void);     /* the career's race setup for a World Tour 
 static int s_on = -1;
 static int s_role;                  /* 1 host, 2 guest, this race */
 static uint32_t s_host_p, s_scratch;
-static struct { uint32_t drv, pp; int racer, named; } s_px[MAXR];
+static int s_tail_on;                /* the proxies through the title's per-peer tail (TAKEDAWN_COOP_SYNC_TAIL, default 1) */
+static struct { uint32_t drv, pp; int racer, named, tail_logged; } s_px[MAXR];
 static int s_npx;
 /* the guest's newest record of each racer (from the network thread maybe) */
 static volatile uint32_t s_rx_seq[6], s_rx_done[6];
@@ -147,6 +148,21 @@ static void call_regs(void (*fn)(void), uint32_t eax, uint32_t ecx, uint32_t edi
     g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
 }
 
+/* the same, every register set, eax back */
+static uint32_t call_all(void (*fn)(void), uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx, const uint32_t *args, int n)
+{
+    uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, seh = g_seh_ebp, r;
+    int k;
+    for (k = n - 1; k >= 0; k--)
+        PUSH32(g_esp, args[k]);
+    PUSH32(g_esp, 0u);
+    g_eax = eax; g_ebx = ebx; g_ecx = ecx; g_edx = edx;
+    fn();
+    r = g_eax;
+    g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
+    return r;
+}
+
 /* the host's P on the guest: the one network player of the race */
 static uint32_t other_player(void)
 {
@@ -227,6 +243,10 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
         return;
     }
     s_role = 2;
+    {
+        const char *e = getenv("TAKEDAWN_COOP_SYNC_TAIL");
+        s_tail_on = !(e && *e == '0');
+    }
     s_host_p = other_player();
     c = MEM32(world + 0x12B79Cu);                   /* region: not an address (world offsets) */
     nnet = MEM32(world + 0x12B7C8u);                /* region: not an address (world offsets) */
@@ -254,6 +274,7 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
         s_px[k].drv = drv;
         s_px[k].racer = (int)c;
         s_px[k].named = 0;
+        s_px[k].tail_logged = 0;
         s_npx++;
     }
     MEM32(world + 0x12B7C8u) = nnet;                /* region: not an address (world offsets) */
@@ -431,6 +452,8 @@ static void guest_apply(void)
             } else
                 xnet_hle_log("[SYNC] guest: racer %d: no roster name (roster %08x, table %08x)", r, ro, tab);
         }
+        if (s_tail_on)
+            continue;                               /* the record goes in at the title's peer tick (bo3_sync_peer_tick) */
         if (!seq || seq == s_rx_done[r])
             continue;
         s_rx_done[r] = seq;
@@ -439,6 +462,81 @@ static void guest_apply(void)
         call_regs(sub_00100F10, stamp, pp, 0, NULL, 0);
         s_applied++;
     }
+}
+
+/* Rival accuracy: the title's per-peer tick 0x101FF0 (eax P, from the
+ * session tick 0xFCC5C, every frame) for the other human: 0x100CB0 (the
+ * link's upkeep: sends), then, racing, t = 0x101450 (the race clock), d =
+ * t - P+0x5E0 - [0x3EC0E8], 0x100F10 (t, P: the record, when one came) every
+ * frame, r = 0x101260 (edx d, ebx P), if r: 0x101AF0 (eax r, ecx P; through
+ * 0x100080 (eax r, cx P+0x5DC) when P+0x5DC is set) and 0x1013E0 (eax r, ebx
+ * P), then 0x101D10 (P). The proxies get the same, right after the host's P
+ * and at the same point of the frame, but 0x100CB0 (a proxy has no link of
+ * its own). Wrapped in recomp_manual_pal.c. TAKEDAWN_COOP_SYNC_TAIL=0: the
+ * proxies as before (0x100F10 only, when a record comes, at the flip). */
+extern void sub_00101260(void);
+extern void sub_00100080(void);
+extern void sub_00101AF0(void);
+extern void sub_001013E0(void);
+extern void sub_00101D10(void);
+
+static void proxy_tail(int k)
+{
+    int r = s_px[k].racer;
+    uint32_t P = s_px[k].pp, seq = s_rx_seq[r], t, d, rr, x;
+    if (MEM32(PEERS + 4u * (uint32_t)r) != P)
+        return;
+    MEM32(P + 0x10u) = (MEM32(FRAME) & 0xFFFFu) == 0xFFFFu ? 0u : MEM32(FRAME) & 0xFFFFu;   /* as 0x101FF0 */
+    if (!s_px[k].tail_logged && MEM32(P1_PHASE) == 2u) {
+        s_px[k].tail_logged = 1;
+        xnet_hle_log("[SYNC] guest: racer %d's tail: P %08x +5D4 %u +5D5 %u +5DC %08x +5E0 %04x; the host's P %u %u %08x %04x; "
+                     "car %08x", r, P, MEM8(P + 0x5D4u), MEM8(P + 0x5D5u), MEM32(P + 0x5DCu), MEM16(P + 0x5E0u),
+                     MEM8(s_host_p + 0x5D4u), MEM8(s_host_p + 0x5D5u), MEM32(s_host_p + 0x5DCu), MEM16(s_host_p + 0x5E0u),
+                     MEM32(P + 0x6F4u));
+    }
+    if (seq && seq != s_rx_done[r]) {
+        s_rx_done[r] = seq;
+        memcpy((void *)XBOX_PTR(P + P_REC), s_rx[r], REC_LEN);
+        MEM8(P + P_REC) |= 1u;
+        s_applied++;
+    }
+    /* the link's state (+0x5D4 up, +0x5D5 going) is the host P's: p4c, a
+     * proxy's own copy of them kept it from racing */
+    if (MEM8(s_host_p + 0x5D4u) && !MEM8(s_host_p + 0x5D5u) && MEM32(P + 0x6F4u) && MEM32(RACE_T0) != 0xFFFFFFFFu) {
+        uint32_t f = MEM32(FRAME);
+        if ((f & 0xFFFFu) == 0xFFFFu)
+            f = 0;
+        t = f - MEM32(RACE_T0);                                 /* 0x101450 */
+        if ((t & 0xFFFFu) == 0xFFFFu)
+            t &= 0xFFFF0000u;
+        d = (uint16_t)(t - MEM16(P + 0x5E0u));
+        d -= MEM32(0x003EC0E8u);
+        if ((d & 0xFFFFu) == 0xFFFFu)
+            d = 0;
+        call_all(sub_00100F10, t, 0, P, 0, NULL, 0);
+        rr = call_all(sub_00101260, 0, P, 0, d, NULL, 0);
+        if (rr) {
+            x = MEM32(P + 0x5DCu);
+            if (x == 0xFFFFFFFFu || (call_all(sub_00100080, rr, 0, x & 0xFFFFu, 0, NULL, 0) & 0xFFu))
+                call_all(sub_00101AF0, rr, 0, P, 0, NULL, 0);
+            call_all(sub_001013E0, rr, P, 0, 0, NULL, 0);
+        }
+    }
+    {
+        uint32_t a = P;
+        call_all(sub_00101D10, 0, 0, 0, 0, &a, 1);
+    }
+}
+
+void bo3_sync_peer_tick(void (*gen)(void))
+{
+    uint32_t P = g_eax;
+    int k;
+    gen();
+    if (s_role != 2 || !s_tail_on || P != s_host_p)
+        return;
+    for (k = 0; k < s_npx; k++)
+        proxy_tail(k);
 }
 
 static const char *const k_ev_name[5] = { "takedown", "slam", "slam (2)", "shunt", "contact" };
@@ -784,6 +882,8 @@ static void test_td(void)
 static void test_td(void) {}
 #endif
 
+static void rx_log(void);
+
 void bo3_sync_flip(void)
 {
     static unsigned long long next, next_log;
@@ -805,6 +905,7 @@ void bo3_sync_flip(void)
     }
     if (now >= next_log) {
         next_log = now + 5000;
+        rx_log();
         if (s_sent || s_got || s_applied || s_ev_sent) {
             int k;
             char line[400];
@@ -829,4 +930,85 @@ void bo3_sync_flip(void)
             xnet_hle_log("%s", line);
         }
     }
+}
+
+/* Rival accuracy (TAKEDAWN_COOP_RXSTATS=1, tests): how often each car's
+ * record goes out and comes in, the title's human car beside our rivals,
+ * logged every 5 s. Host: the title's own records (48-byte sends on the race
+ * socket, one per peer per send) and ours (TKAI kind 0, one per rival).
+ * Guest: every 0x100F10 call per P (the title's per-frame call for the human,
+ * ours for each proxy): calls, new records (the P+0x938 flag), the frames
+ * between new records (mean, max) and the record's age when applied. */
+static int rx_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("TAKEDAWN_COOP_RXSTATS");
+        on = e && *e && *e != '0';
+    }
+    return on;
+}
+
+static struct { uint32_t P, calls, fresh, last_f, gap_sum, gap_max, gaps; } s_rxs[8];
+static unsigned long s_tx_title, s_tx_frames0;
+
+void bo3_sync_rx_note(uint32_t P)
+{
+    int k;
+    uint32_t f = MEM32(FRAME);
+    if (!rx_on() || s_role == 0)
+        return;
+    for (k = 0; k < 8 && s_rxs[k].P && s_rxs[k].P != P; k++)
+        ;
+    if (k == 8)
+        return;
+    s_rxs[k].P = P;
+    s_rxs[k].calls++;
+    if (MEM8(P + P_REC) & 1u) {
+        if (s_rxs[k].fresh) {
+            uint32_t g = f - s_rxs[k].last_f;
+            s_rxs[k].gap_sum += g;
+            s_rxs[k].gaps++;
+            if (g > s_rxs[k].gap_max)
+                s_rxs[k].gap_max = g;
+        }
+        s_rxs[k].fresh++;
+        s_rxs[k].last_f = f;
+    }
+}
+
+void bo3_sync_tx_note(int len)
+{
+    if (rx_on() && s_role == 1 && len == 48)
+        s_tx_title++;
+}
+
+static void rx_log(void)
+{
+    static uint32_t f0;
+    static unsigned long sent0;
+    char line[600];
+    int o, k;
+    uint32_t f = MEM32(FRAME);
+    if (!rx_on() || s_role == 0)
+        return;
+    o = snprintf(line, sizeof line, "[RXSTATS] %s: %u frames;", s_role == 1 ? "host" : "guest", f - f0);
+    if (s_role == 1)
+        o += snprintf(line + o, sizeof line - (size_t)o, " title records out %lu, ours (datagrams, every rival) %ld",
+                      s_tx_title - s_tx_frames0, s_sent - (long)sent0);
+    for (k = 0; k < 8 && s_rxs[k].P && o < (int)sizeof line - 90; k++) {
+        int r = -1, j;
+        for (j = 0; j < s_npx; j++)
+            if (s_px[j].pp == s_rxs[k].P)
+                r = s_px[j].racer;
+        o += snprintf(line + o, sizeof line - (size_t)o, " | P %08x%s%d: calls %u new %u gap %.1f max %u", s_rxs[k].P,
+                      r >= 0 ? " rival " : " title racer ", r >= 0 ? r : (int)(int8_t)MEM8(MEM32(s_rxs[k].P + 0x6F0u) + 0x19BCu),
+                      s_rxs[k].calls, s_rxs[k].fresh, s_rxs[k].gaps ? (double)s_rxs[k].gap_sum / s_rxs[k].gaps : 0.0,
+                      s_rxs[k].gap_max);
+        s_rxs[k].calls = s_rxs[k].fresh = s_rxs[k].gap_sum = s_rxs[k].gap_max = s_rxs[k].gaps = 0;
+    }
+    xnet_hle_log("%s", line);
+    f0 = f;
+    s_tx_frames0 = s_tx_title;
+    sent0 = (unsigned long)s_sent;
 }

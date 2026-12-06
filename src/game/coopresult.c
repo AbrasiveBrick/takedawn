@@ -367,7 +367,10 @@ void bo3_res_flip(void)
     phase = MEM32(P1 + R_PHASE);
     if (!s_started) {
         uint8_t owner[COOP_RACERS] = { 0, 1, 0, 0, 0, 0 };
-        if (phase < 1u || phase > 3u)
+        /* not 3: at a stay-together race's setup our racer still holds the
+         * last race's finish (phase 3, its RS) until the race resets it
+         * (p4b: race 2's setup re-sent race 1's result) */
+        if (phase < 1u || phase > 2u)
             return;
         s_started = 1;
         s_n = (int)MEM32(NRACERS) < COOP_RACERS ? (int)MEM32(NRACERS) : COOP_RACERS;

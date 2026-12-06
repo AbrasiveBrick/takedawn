@@ -144,9 +144,12 @@ void bo3_sr3_flip(void)
 
 /* sub_00100F10 (ecx = P, eax = the sequence): the real player's record, then
  * the twin's copy of it */
+extern void bo3_sync_rx_note(uint32_t P);
+
 void bo3_sr3_record(void (*gen)(void))
 {
     uint32_t P = g_ecx, seq = g_eax;
+    bo3_sync_rx_note(P);
     uint32_t a = g_eax, c = g_ecx, d = g_edx, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, sp = g_esp, seh = g_seh_ebp;
     int feed = s_on > 0 && s_pp && P == s_preal && MEM32(PEERS + 4u * s_slot) == s_pp && (MEM8(P + P_REC) & 1u);
     if (feed) {
