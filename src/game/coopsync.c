@@ -85,6 +85,18 @@ static uint32_t s_ev_seen;
 static volatile uint32_t s_race_id;
 static volatile long s_ev_sent, s_ev_applied, s_ev_old, s_td_skipped, s_td_judged, s_td_agreed, s_td_refused;
 static unsigned long long s_hit_last[5][6][6];      /* a repeated hit, at most every 250 ms */
+/* phase 6, the contact hand-off (README "Phase 6: contact hand-off"), by
+ * rival racer index: who judges a crash from a contact between that rival and
+ * the guest's car. 0 the host (the owner, as the title has it), 1 the guest,
+ * 2 back to the host once the guest has the word (host only) */
+static int s_hand_on = -1;
+static float s_hand_in = 12.f, s_hand_out = 30.f;
+static uint8_t s_hand[6];
+static uint32_t s_hand_ev[6];                       /* host: the hand-off event's id, to know when it is acked */
+static unsigned long long s_hand_far[6];            /* host: since when the hand-off's reason is gone */
+static uint8_t s_hand_crash[6];                     /* a crash the guest judged: host, its AI's; guest, its proxy's */
+static unsigned long long s_hold[6];                /* guest: the proxy's own crash kept until the host's records show it */
+static long s_hand_n, s_hand_crashes, s_hand_held, s_hand_timeouts;
 extern void sub_00102B70(void);
 extern void bo3_trace_call(int id, void (*gen)(void));   /* cooptrace.c: counts, then runs it */
 extern int bo3_res_take(const void *buf, int len);
@@ -240,6 +252,11 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
     s_ev_seen = s_ev_in_n;
     s_ack_changed = 0;
     memset(s_hit_last, 0, sizeof s_hit_last);
+    memset(s_hand, 0, sizeof s_hand);
+    memset(s_hand_ev, 0, sizeof s_hand_ev);
+    memset(s_hand_far, 0, sizeof s_hand_far);
+    memset(s_hand_crash, 0, sizeof s_hand_crash);
+    memset(s_hold, 0, sizeof s_hold);
     if (host) {
         s_role = 1;
         s_named_host = 0;
@@ -533,6 +550,8 @@ static void proxy_tail(int k)
     }
 }
 
+static void hand_hold(int k);
+
 void bo3_sync_peer_tick(void (*gen)(void))
 {
     uint32_t P = g_eax;
@@ -540,11 +559,18 @@ void bo3_sync_peer_tick(void (*gen)(void))
     gen();
     if (s_role != 2 || !s_tail_on || P != s_host_p)
         return;
-    for (k = 0; k < s_npx; k++)
+    for (k = 0; k < s_npx; k++) {
         proxy_tail(k);
+        hand_hold(k);
+    }
 }
 
-static const char *const k_ev_name[5] = { "takedown", "slam", "slam (2)", "shunt", "contact" };
+/* types 0..4 the title's (0x102B70's); 6, 7 the contact hand-off's (EV_HAND,
+ * EV_CRASH); 5 is left to co-op Road Rage's partner takedown */
+#define EV_HAND  6                  /* host -> guest: att = rival racer, vic = 1 the guest judges its contacts, 0 back */
+#define EV_CRASH 7                  /* guest -> host: att = the guest's racer, vic = the rival the guest crashed */
+static const char *const k_ev_name[8] = { "takedown", "slam", "slam (2)", "shunt", "contact", "event 5", "hand-off",
+                                          "handed crash" };
 
 static unsigned long long mono_ms(void)
 {
@@ -554,21 +580,21 @@ static unsigned long long mono_ms(void)
 }
 
 /* an event for the other copy (the flip's thread) */
-static void ev_push(int type, int att, int vic)
+static uint32_t ev_push(int type, int att, int vic)
 {
     sync_ev *e;
-    if (type < 0 || type > 4 || att < 0 || att > 5 || vic < 0 || vic > 5)
-        return;
-    if (type) {
+    if (type < 0 || type > 7 || att < 0 || att > 5 || vic < 0 || vic > 5)
+        return 0;
+    if (type && type < 5) {
         unsigned long long now = mono_ms();
         if (now - s_hit_last[type][att][vic] < 250)
-            return;
+            return 0;
         s_hit_last[type][att][vic] = now;
     }
     if (s_out_next - s_out_acked > EV_Q) {
         xnet_hle_log("[SYNC] %s: event queue full (%u unacked): %s %d -> %d dropped", s_role == 1 ? "host" : "guest",
                      s_out_next - s_out_acked - 1u, k_ev_name[type], att, vic);
-        return;
+        return 0;
     }
     e = &s_out[s_out_next % EV_Q];
     e->id = s_out_next++;
@@ -579,6 +605,7 @@ static void ev_push(int type, int att, int vic)
     e->late = 0;
     xnet_hle_log("[SYNC] %s: event %u out: %s, racer %d on racer %d; frame %u", s_role == 1 ? "host" : "guest",
                  e->id, k_ev_name[type], att, vic, MEM32(FRAME));
+    return e->id;
 }
 
 /* the network player record (P) whose racer (P + 0x6F0) is racer idx on this
@@ -597,6 +624,8 @@ static uint32_t remote_p(int idx)
     return 0;
 }
 
+static void hand_apply(int type, int att, int vic);
+
 /* an event from the other copy, through the title's 0x102B70(P, the decoded
  * state): +0x2C type, +0x28 racer, +0x24 "P's racer did it"; the event bytes
  * +0x17..+0x1A none; +0xC keeps P + 0x4D9D. One side of the pair is always
@@ -606,6 +635,10 @@ static void ev_apply(int type, int att, int vic)
 {
     uint32_t P, st, args[2], nr = MEM32(NRACERS), V, before = 0, after = 0;
     int didit, racer;
+    if (type == EV_HAND || type == EV_CRASH) {
+        hand_apply(type, att, vic);
+        return;
+    }
     if (att < 0 || vic < 0 || (uint32_t)att >= nr || (uint32_t)vic >= nr || att == vic || type > 4)
         return;
     if ((P = remote_p(vic)) != 0) {
@@ -755,7 +788,7 @@ static uint32_t s_score[6];   /* each racer's score S seen at a credit (run 3: S
 void bo3_sync_takedown(void (*gen)(void))
 {
     uint32_t ret = MEM32(g_esp), S = g_esi, V = g_edi, A;
-    int ai, vi, after;
+    int ai, vi, after, handed;
     if (s_role != 0 && ok_va(S) && ok_va(A = MEM32(S + 0xC8u)) && (ai = (int8_t)MEM8(A + 0x19BCu)) >= 0 && ai < 6)
         s_score[ai] = S;
     if (s_role == 0 || ret != 0x001973C6u || !ok_va(S) || !ok_va(V) || !ok_va(A = MEM32(S + 0xC8u))) {
@@ -765,7 +798,11 @@ void bo3_sync_takedown(void (*gen)(void))
     ai = (int8_t)MEM8(A + 0x19BCu);
     vi = (int8_t)MEM8(V + 0x19BCu);
     after = vi >= 0 && vi < 6 && MEM8(S + 0x4F0u + (uint32_t)vi) && MEM32(A + 0x1920u) == 0u;
-    if (MEM32(V + 0x1920u) == 2u && !after) {
+    /* the contact hand-off: a rival's crash the guest judged is the guest's to
+     * credit (its copy saw the contact); the host's own judge leaves it */
+    handed = vi >= 2 && vi < 6 && s_hand_crash[vi];
+    if ((MEM32(V + 0x1920u) == 2u && !after && !(s_role == 2 && handed)) ||
+        (s_role == 1 && handed && MEM32(V + 0x1920u) == 1u && !after)) {
         g_eax &= ~0xFFu;
         g_esp += 4u;                                /* its ret: not credited here */
         s_td_skipped++;
@@ -869,6 +906,237 @@ void bo3_sync_slam(void (*gen)(void)) { sync_hit(1, gen); }
 void bo3_sync_shunt(void (*gen)(void)) { sync_hit(3, gen); }
 void bo3_sync_contact(void (*gen)(void)) { sync_hit(4, gen); }
 
+/* ---- phase 6: the contact hand-off (README "Phase 6: contact hand-off") ----
+ *
+ * The title decides a car-on-car crash in 0x112550 (the contact pair at
+ * [esp+4]: +0x24 / +0x28 the two collision objects, [obj+0xC] the car): car
+ * a crashes (0x10DFD0, the pair in edi) when the collision table 0x39B170
+ * [class a * 7 + class b] says so, class from 0x10FF20 (0 a car this copy
+ * runs, 1 a network car). Row 1 is all zero: a car crashes only on the copy
+ * that owns it, against that copy's view of the other car, as the title has
+ * it for two humans. For a rival (the host's) and the guest's car, that is the
+ * host against a delayed copy of the guest, while the guest sees the contact
+ * on time. The hand-off gives that one pair's verdict to the guest while the
+ * rival is near the guest's car and away from the host's: the host reads its
+ * table entry (rival a, guest b) as 0, the guest reads its entry (proxy a,
+ * guest b) as the title's local-on-local one, so the title's own 0x112550
+ * crashes the proxy on the guest (0x10DFD0 -> 0x10E050, the judge 0x197730);
+ * the guest sends EV_CRASH and the host crashes its AI with the title's
+ * 0x10DFD0 (as a track trigger does, no pair). Until the host's records carry
+ * that crash (or 1.5 s), the guest keeps its own (the record's "new" flag
+ * +0x1A94 dropped while the record says not crashed), so 0x10F6A0 does not
+ * reset it. The takedown credit for such a crash is the guest's (its judge;
+ * bo3_sync_takedown), the verdict to the host as phase 3's. The host hands
+ * off (EV_HAND 1) when the guest's car is within s_hand_in of the rival and
+ * the host's is not; back (EV_HAND 0) when the guest's car is beyond
+ * s_hand_out, or the host's within s_hand_in, for 0.5 s, the rival not in a
+ * handed crash; the host judges again once the guest has acked it. Switch
+ * TAKEDAWN_COOP_HANDOFF=1 (or =in,out in units; off by default until runs
+ * measure it). */
+extern void sub_0010FF20(void);
+extern void sub_0010DFD0(void);     /* the title's crash entry (README "SR4") */
+#define CRASH_MGR 0x0064AFF8u
+#define CAR_TABLE 0x0064B69Cu
+#define COLL_TAB  0x0039B170u
+
+static int hand_on(void)
+{
+    if (s_hand_on < 0) {
+        const char *e = getenv("TAKEDAWN_COOP_HANDOFF");
+        s_hand_on = e && *e && *e != '0';
+        if (s_hand_on && strchr(e, ',')) {
+            float a = (float)atof(e), b = (float)atof(strchr(e, ',') + 1);
+            if (a > 1.f && b > a) {
+                s_hand_in = a;
+                s_hand_out = b;
+            }
+        }
+    }
+    return s_hand_on && s_role != 0;
+}
+
+static uint32_t racer_car(int idx)
+{
+    uint32_t c = MEM32(CAR_TABLE + 0x30u * (uint32_t)idx);
+    return idx >= 0 && idx < 6 && (uint32_t)idx < MEM32(NRACERS) && ok_va(c) ? c : 0;
+}
+
+static float car_d2(uint32_t a, uint32_t b)
+{
+    uint32_t ma = MEM32(a + 0x204u), mb = MEM32(b + 0x204u);
+    float dx, dy, dz;
+    if (!ok_va(ma) || !ok_va(mb))
+        return 1e30f;
+    dx = MEMF(ma + 0x30u) - MEMF(mb + 0x30u);
+    dy = MEMF(ma + 0x34u) - MEMF(mb + 0x34u);
+    dz = MEMF(ma + 0x38u) - MEMF(mb + 0x38u);
+    return dx * dx + dy * dy + dz * dz;
+}
+
+/* the title's class of a collision object (0x10FF20, ecx the object) */
+static int coll_class(uint32_t obj)
+{
+    return (int)call_all(sub_0010FF20, 0, 0, obj, 0, NULL, 0);
+}
+
+/* a car's racer index, -1 when it has none */
+static int car_racer(uint32_t car)
+{
+    int i;
+    for (i = 0; i < 6 && (uint32_t)i < MEM32(NRACERS); i++)
+        if (racer_car(i) == car)
+            return i;
+    return -1;
+}
+
+/* the title's crash of a car of ours, as a track trigger has it (no info,
+ * no pair): 0x10DFD0(crash manager, car, racer) */
+static void crash_car(uint32_t car, int idx)
+{
+    uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp, b = g_ebx, si = g_esi, di = g_edi, bp = g_ebp, seh = g_seh_ebp;
+    PUSH32(g_esp, (uint32_t)idx);
+    PUSH32(g_esp, car);
+    PUSH32(g_esp, CRASH_MGR);
+    PUSH32(g_esp, 0u);
+    g_esi = 0;
+    g_edi = 0;
+    sub_0010DFD0();
+    g_eax = a; g_ecx = c; g_edx = d; g_esp = sp; g_ebx = b; g_esi = si; g_edi = di; g_ebp = bp; g_seh_ebp = seh;
+}
+
+/* 0x112550, wrapped (recomp_manual_pal.c): the pair's table entry as the
+ * hand-off has it, for this call only */
+void bo3_sync_car_contact(void (*gen)(void))
+{
+    uint32_t pair = MEM32(g_esp + 4u), oa, ob, ca, cb, rival_car, at = 0;
+    int ra, rb, rival, cla, clb, was = 0;
+    uint8_t keep = 0;
+    if (!hand_on() || !ok_va(pair) || !ok_va(oa = MEM32(pair + 0x24u)) || !ok_va(ob = MEM32(pair + 0x28u)) ||
+        !ok_va(ca = MEM32(oa + 0xCu)) || !ok_va(cb = MEM32(ob + 0xCu))) {
+        gen();
+        return;
+    }
+    ra = car_racer(ca);
+    rb = car_racer(cb);
+    if (!((ra == 1 && rb >= 2) || (rb == 1 && ra >= 2)) || !s_hand[ra == 1 ? rb : ra]) {
+        gen();
+        return;
+    }
+    rival = ra == 1 ? rb : ra;
+    rival_car = ra == 1 ? cb : ca;
+    cla = coll_class(ra == 1 ? ob : oa);            /* the rival's class here */
+    clb = coll_class(ra == 1 ? oa : ob);            /* the guest's car's */
+    if (cla < 0 || cla > 6 || clb < 0 || clb > 6) {
+        gen();
+        return;
+    }
+    at = COLL_TAB + (uint32_t)(cla * 7 + clb);      /* "the rival crashes from the guest's car" */
+    keep = MEM8(at);
+    if (s_role == 1)
+        MEM8(at) = 0;                               /* the guest has the word */
+    else if (s_hand[rival] == 1)
+        MEM8(at) = MEM8(COLL_TAB + (uint32_t)(clb * 7 + clb));   /* as if the proxy were ours */
+    was = MEM8(rival_car + 0x210u);
+    gen();
+    MEM8(at) = keep;
+    if (s_role == 2 && !was && MEM8(rival_car + 0x210u)) {
+        s_hand_crash[rival] = 1;
+        s_hold[rival] = mono_ms() ? mono_ms() : 1;
+        s_hand_crashes++;
+        xnet_hle_log("[SYNC] guest: racer %d crashed by the guest's car here (hand-off); frame %u", rival, MEM32(FRAME));
+        ev_push(EV_CRASH, 1, rival);
+    }
+}
+
+static void hand_apply(int type, int att, int vic)
+{
+    uint32_t car;
+    if (type == EV_HAND && s_role == 2 && att >= 2 && att < 6) {
+        s_hand[att] = vic ? 1 : 0;
+        s_hand_n += vic ? 1 : 0;
+        xnet_hle_log("[SYNC] guest: racer %d's contacts with our car %s; frame %u", att,
+                     vic ? "judged here (hand-off)" : "back to the host", MEM32(FRAME));
+    } else if (type == EV_CRASH && s_role == 1 && att == 1 && vic >= 2 && vic < 6 && (car = racer_car(vic)) != 0) {
+        if (MEM8(car + 0x210u)) {
+            xnet_hle_log("[SYNC] host: racer %d already crashed here (hand-off crash from the guest); frame %u", vic,
+                         MEM32(FRAME));
+            return;
+        }
+        s_hand_crash[vic] = 1;
+        crash_car(car, vic);
+        xnet_hle_log("[SYNC] host: racer %d crashed as the guest judged it (hand-off), crashed %u; frame %u", vic,
+                     MEM8(car + 0x210u), MEM32(FRAME));
+    }
+}
+
+/* every flip: the host hands off and back; both end a handed crash with the
+ * car's crash */
+static void hand_flip(void)
+{
+    unsigned long long now = mono_ms();
+    uint32_t gc = racer_car(1), hc = racer_car(0), car;
+    int k;
+    if (!hand_on() || !gc || !hc)
+        return;
+    for (k = 2; k < 6 && (uint32_t)k < MEM32(NRACERS); k++) {
+        if (!(car = racer_car(k)))
+            continue;
+        if (s_hand_crash[k] && !MEM8(car + 0x210u) && !(s_role == 2 && s_hold[k])) {
+            s_hand_crash[k] = 0;                    /* the car is back on the road */
+        }
+        if (s_role != 1)
+            continue;
+        {
+            float dg = car_d2(car, gc), dh = car_d2(car, hc), in2 = s_hand_in * s_hand_in, out2 = s_hand_out * s_hand_out;
+            int crashed = MEM8(car + 0x210u) || MEM8(gc + 0x210u);
+            if (s_hand[k] == 0) {
+                if (dg < in2 && dh > in2 && !crashed && MEM32(P1_PHASE) == 2u) {
+                    if ((s_hand_ev[k] = ev_push(EV_HAND, k, 1)) != 0) {
+                        s_hand[k] = 1;              /* the host leaves it from now */
+                        s_hand_far[k] = 0;
+                        s_hand_n++;
+                    }
+                }
+            } else if (s_hand[k] == 1) {
+                if ((dg > out2 || dh < in2 || MEM32(P1_PHASE) != 2u) && !s_hand_crash[k]) {
+                    if (!s_hand_far[k])
+                        s_hand_far[k] = now;
+                    else if (now - s_hand_far[k] >= 500 && (s_hand_ev[k] = ev_push(EV_HAND, k, 0)) != 0)
+                        s_hand[k] = 2;
+                } else
+                    s_hand_far[k] = 0;
+            } else if ((int32_t)(s_out_acked - s_hand_ev[k]) >= 0) {
+                s_hand[k] = 0;                      /* the guest has it: the host judges again */
+            }
+        }
+    }
+}
+
+/* the guest, after the title's per-peer tail took a proxy's record: while a
+ * crash the guest judged is not in the host's records yet, the record is not
+ * "new" (0x10F6A0 would reset the crashed proxy on it) */
+static void hand_hold(int k)
+{
+    int r = s_px[k].racer;
+    uint32_t drv = s_px[k].drv;
+    unsigned long long now;
+    if (r < 2 || r > 5 || !s_hold[r])
+        return;
+    now = mono_ms();
+    if (MEM8(drv + 0x1A24u)) {
+        s_hold[r] = 0;                              /* the host's crash: the title follows it */
+        xnet_hle_log("[SYNC] guest: racer %d's crash in the host's records; frame %u", r, MEM32(FRAME));
+    } else if (now - s_hold[r] > 1500) {
+        s_hold[r] = 0;
+        s_hand_timeouts++;
+        xnet_hle_log("[SYNC] guest: racer %d's crash never came from the host (1.5 s): the title's reset; frame %u", r,
+                     MEM32(FRAME));
+    } else if (MEM8(drv + 0x1A94u)) {
+        MEM8(drv + 0x1A94u) = 0;
+        s_hand_held++;
+    }
+}
+
 /* Test switch TAKEDAWN_COOP_TEST_TD=s (not in release builds), phase 3's
  * forced run: from s seconds into the race, the first car near enough for the
  * title's judge (0x197730: within 160 units) gets the title's "last hit by"
@@ -967,6 +1235,7 @@ void bo3_sync_flip(void)
         guest_hits();
     }
     ev_flip();
+    hand_flip();
     test_td();
     clock_gettime(CLOCK_MONOTONIC, &ts);
     now = (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;

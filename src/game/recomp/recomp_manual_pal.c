@@ -297,6 +297,12 @@ void sub_00197EE0(void) { bo3_sync_slam(sub_00197EE0_gen); }   /* region: PAL on
 void sub_00198020(void) { bo3_sync_shunt(sub_00198020_gen); }   /* region: PAL only */
 void sub_00197730(void) { bo3_trace_call(2, sub_00197730_gen); }   /* region: PAL only */
 void sub_00199160(void) { bo3_sync_takedown(sub_00199160_gen); }   /* region: PAL only */
+
+/* synced rivals phase 6 (../coopsync.c): the contact hand-off, car on car
+ * (0x112550) with the pair's collision table entry as the hand-off has it. */
+extern void bo3_sync_car_contact(void (*gen)(void));
+extern void sub_00112550_gen(void);
+void sub_00112550(void) { bo3_sync_car_contact(sub_00112550_gen); }   /* region: PAL only */
 void sub_00102B70(void) { bo3_trace_call(4, sub_00102B70_gen); }   /* region: PAL only */
 void sub_00101610(void) { bo3_trace_call(5, sub_00101610_gen); }   /* region: PAL only */
 void sub_0010F6A0(void) { bo3_trace_call(6, sub_0010F6A0_gen); }   /* region: PAL only */
