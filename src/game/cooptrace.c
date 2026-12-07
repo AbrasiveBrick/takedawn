@@ -147,7 +147,7 @@ void bo3_aiwatch_flip(void)
  *   the targets 0x3C87D4..DC (only loaded with one human);
  * - each human (0x73A4E0 + i * 0x27E0): phase +0x134C, end +0x10D8, time
  *   limit +0x13A0 (180 s for a career human; -1 none), laps +0x1394, targets
- *   +0x1150, medal step +0x1144 (0 gold .. 2 bronze, 4 none), takedowns
+ *   +0x1150, medal step +0x1144 (0 bronze, 1 silver, 2 gold, 4 none), takedowns
  *   +0x113C, damage meter +0x16C4, in race +0x16C8, clock +0x10DC;
  * - each AI: in race +0x19A8 / +0x16C8 and its human ([+0x2440] + 0x1554). */
 static void rr_line(const char *why)
