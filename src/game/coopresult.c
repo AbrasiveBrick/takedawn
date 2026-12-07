@@ -345,11 +345,11 @@ static void guest_step(void)
     if (!s_abandon && !s_gone_after && !(s_final >> 1 & 1)) {
         uint32_t p = peer0();
         if (!p || p != s_host_p || (MEM32(HOST_ID) != s_host_id && MEM32(HOST_ID) == MEM32(MY_ID))) {
-            if (s_sent_mine && finished(me)) {
+            if (s_sent_mine) {      /* our human finished, its result sent (the racer may be gone by now) */
                 s_gone_after = 1;
                 xnet_hle_log("[RESULT] guest: the host left after our finish (peer %08x, host id %08x -> %08x, "
                              "ours %08x): not mid-race; our place stays %d", p, s_host_id, MEM32(HOST_ID),
-                             MEM32(MY_ID), (int16_t)MEM16(me + R_RS));
+                             MEM32(MY_ID), (int16_t)MEM16(P1 + R_RS));
             } else {
                 s_abandon = 1;
                 xnet_hle_log("[RESULT] guest: the host left mid-race (peer %08x, host id %08x -> %08x, ours %08x): "
