@@ -1046,3 +1046,174 @@ Checks for the first run (guest log):
 - After: where the guest lands (stay together: THE HOST LEFT line, the online
   page or its own lobby), no hang, no crash; video of the guest.
 - The host's copy in the `=s` run: it leaves the race to the lobby path.
+
+## Road Rage like the career (static reading + code, 2026-12-07, not run yet)
+
+Tanguy (2026-12-03): co-op Road Rage plays like the career's timed takedown
+mode, not the online team chase. Branch claude/project-thread-nvizch (draft
+PR into the phase 5 branch). Read from the PAL text.asm and default.xbe; none
+of it has run yet.
+
+### What single player's Road Rage is
+
+- **Launch.** The World Tour event launch **0x5F250** builds the stage
+  0x4D48F0: game type (+0x1BC) **0x4D5530, the career's**; mode (+0x1B8)
+  0x4D4F48 (Road Rage, event type 7 -> jump table 0x5F62C case 3); rivals
+  [0x4D499C] = **3** (Race 1 or 5). The co-op race's stage is the online one
+  (type: the online game's), with SR7's mode swap and ctx_set's event record.
+- **Start (+0x6C, 0x25FB0).** Each racer +0x16C8 = 1 (one life), AI parked.
+  Each human's damage meter +0x16C4 = 1.0 - [0x463E48] * 0.01 (a career
+  handicap). Targets 0x3C87D4..DC = stagehed +0x3A8 / +0x3A4 / +0x3A0, **only
+  when [0x73A4D0] (humans) is 1**. For each human, **only when the stage's type
+  is 0x4D5530**: targets pointer +0x1150 = 0x3C87D4 and **time limit +0x13A0 =
+  180.0 s** (0x3B1D24); +0x6C[i] = 4.
+- **During.** Contacts (+0x64 0x25E70) and crashes (+0x4C 0x25C60) take
+  damage through +0x100 (0x23D30, rates at 0x4D5BF0). A crash with the meter
+  at 0, or an AI takedown of the human with the meter under 0.3 (0x25F30),
+  runs 0x261C0 on the human: its life goes, the race ends **end 4 (no medal
+  yet, +0x1144 == 4) or end 5 (with one)**. Takedowns of rivals: +0x113C, and
+  with targets the medal step +0x1144 (0 bronze, 1 silver, 2 gold, 4 none),
+  points (0x3F7860) and the banner 0x19A1B0. The racer's score update
+  (0x1938F0) ends a human **end 2 when its clock passes +0x13A0** (not for a
+  network racer). The lap counter (0x194900) ends one **end 1 at its lap
+  target +0x1394**, which the racer setup (0x18D4AC) takes from the stage's
+  vtable +0x18 (online: the game's laps, 0x4D4E54); a target <= 0 never ends.
+- **HUD.** 0x140490: when the stage's mode is 0x4D4F48, a countdown of
+  human 0's +0x13A0 - its clock (0x141C40); 0x4FC3F beeps the last 5 s.
+- **Update (0x25460).** Racing while some human i < [0x73A4D0] has not
+  finished (+0x134C != 3), with 0x23EF0 (damage looks) and the spawner +0x10C
+  every frame; all done: state 3, the game type's +0x1C, results 0x62170.
+- **Results.** 0x62170 case 3 (mode +0x30 = 3): [0x5A3A69] set -> 0x61780
+  (online Road Rage); else 0x61980: with +0xD0 (0x61FF0: stage type is the
+  career's) the **medal from RS + 0x74** (the frozen +0x1144: 0 -> +0xC4 2,
+  1 -> 1, 2 -> 0, else none) and its line (0x332..0x335); without, the online
+  record table (0x337 / 0x338) and no medal.
+
+### What co-op does today, and what this branch changes
+
+| | single player | co-op today | this branch |
+|---|---|---|---|
+| G1 targets, medal steps, banners | from the start (career type) | none (+0x1150 0) | **the start (+0x6C) runs with the stage's type = 0x4D5530 for that call** (coopsr7.c slot_call; it compares, calls nothing through it) |
+| G1 time limit 180 s, HUD countdown | yes | none (+0x13A0 = -1: the HUD counts from -1) | same fix |
+| G2 laps | stage +0x18 of the career's stage (to read: RRWATCH in single player) | the online game's laps: the Road Rage ends at the last lap (p1gate5) | open: answer the career's value once known |
+| G3 medal | 0x61980 from RS + 0x74 | coopwt's own count against stagehed | **coopwt takes the title's +0x1144** (0 bronze, 1 silver, 2 gold); results screen still the online filler (open, G3b) |
+| G4 two humans | (split screen: waits for both) | each copy's update ends at its own human's end: on the host the spawner stops while the guest still races | open: needs [0x73A4D0] in co-op |
+| G5 rivals' human | 1 human: all rivals ahead of it | all ahead of the host (AI vehicle +0x1554 = 0) | open: Tanguy's call (split between both humans, as the title's two-human spawner does: 5 s per pair) |
+| G6 damage handicap | [0x463E48] of the career | whatever the global holds | to read |
+
+Switches: `TAKEDAWN_COOP_RRWATCH=1` (tests, offline too: cooptrace.c, one
+`[RRWATCH]` line per state / finish change and every 5 s with all of the
+above), `TAKEDAWN_COOP_RR_CAREER=0` (development builds: the start with the
+online type, to compare). Log: `[SR7] road rage start as the career's (...)`,
+coopwt `finished (end e): n takedowns, the career's medal step s (...)`.
+No new wrapper: no regen.
+
+### Runs (cachyos3 thread)
+
+1. `rrsp`, one copy, single player World Tour Road Rage (event 2), autopilot,
+   `TAKEDAWN_COOP_RRWATCH=1`, to its end. Read: type 004d5530, humans 1,
+   targets, limit 180, **laps (G2)**, handicap, each AI's human; the end
+   (wreck 4/5 or time 2) and the medal step.
+2. `rrc1`, two copies, a co-op Road Rage (`TAKEDAWN_COOP_PICK=2`), no
+   `TAKEDAWN_COOP_LAPS`, `TAKEDAWN_COOP_RRWATCH=1` on both, to the end. Pass:
+   `[SR7] road rage start as the career's` on both with targets != 0 and limit
+   180; the HUD countdown from 3:00 on both videos; the medal banners as
+   takedowns reach the targets; each human ends by wreck or at 3:00 (not at a
+   lap); `finished (end e) ... medal step` matches the takedowns vs targets;
+   both saves get the team medal (peek.sh). Note humans / laps / each AI's
+   human on each copy for G2, G4, G5.
+3. `rrc0`: the same with `TAKEDAWN_COOP_RR_CAREER=0` on both, only if rrc1
+   fails, to set the two side by side.
+
+### Run rrc1 (2026-12-07) and step 2 (code, not run)
+
+rrc1 (two copies, event 2, RRWATCH): humans 1 on both, host ai 3 (the
+event's), limit 180 and laps 3 from the start, targets **0 0 0**; host out by
+wreck (end 5) at 128 s with 1 takedown, guest out of time (end 2) at ~182 s;
+no 3:00 countdown on either HUD; the host's results the online Road Rage's
+(lobby countdown, online table); the host's medal sent alone ("never came"),
+then the host made the next game while the guest raced (guest: "host left").
+
+Step 2 (coopsr7.c, coopwt.c, coopresult.c, recomp_manual_pal.c; **needs
+regen**: a wrapper on 0x61780):
+- **Targets.** The track's load puts the online track's stagehed record back
+  at [0x735834] after ctx_set, so 0x25FB0 read zeros (Score::Finish 0x1989A0
+  reads it too). At the Road Rage start the event's record (s_data_buf) goes
+  back in. Log `road rage start: event data a -> b (... targets g/s/b)`.
+- **The career's game type for the whole Road Rage** (type_career), from the
+  HUD's query (+0x34, once at 0x7247F: 0x25D40 answers 9 for the career with
+  one human, 2 for the online type) or the start, until restore() (the
+  career's results are over). Readers in the race: the start, the HUD
+  (0x571F0 takedowns to the next medal, 0x731F0), 0x61FF0 (+0xD0), the
+  finish's type +0x1C (career 0x2D670: nothing for event type 7), the pause
+  menu's title (0x861C0, through 0x67820; check with PR 15). The net code
+  never reads +0x1BC.
+- **Results.** 0x62170 case 3 takes the online filler 0x61780 whenever the
+  session is online ([0x5A3A69]); the wrapper runs single player's 0x61980 in
+  its place in a co-op career Road Rage: the career's lines and the medal from
+  RS + 0x74. Log `road rage results: the career's filler ...`.
+- **Two humans** (the title's rule: 0x25460 races on while some human is
+  in). When our human is out and the partner's racer here is not
+  (bo3_res_partner_racing), the career update is held and its racing frame
+  runs instead: 0x277F0, 0x23EF0, the spawner +0x10C, each racer's 0x1938F0,
+  the session tick; state 3 / results / medal when both are out. coopwt sends
+  its medal only then. A host gone mid-race: no medal (as phase 4).
+- The guest's finish clock FLT_MAX after an end 2: the title's own finish; a
+  Road Rage's results show no time. Left as is.
+
+Run `rrc2` (cachyos3, after regen): as rrc1 (`TAKEDAWN_COOP_PICK=2`,
+`TAKEDAWN_COOP_RRWATCH=1` both, to the end). Pass: `event data ... targets
+5/3/1` and `targets 1 3 5` (0x3C87D4..DC) on both; a 3:00 countdown on both
+HUDs; the first out logs `our human is out ... the partner still races` and
+its rivals keep spawning for the partner (RRWATCH ai lines) until the partner
+is out; then both `road rage results: the career's filler` with the career's
+medal line on both screens; `finished (end e) ... medal step` on both, team
+medal in both saves (peek.sh), no "never came", no "host left". If the HUD
+or the pause menu looks wrong, note it with a frame.
+
+### Run rrc2 (2026-12-07) and step 3 (code, not run)
+
+rrc2 passed: targets 5/3/1 (`targets 1 3 5` at 0x3C87D4), the TEMPS 3:00
+countdown on both HUDs, the career's medal card at the next intro, the
+two-human hold on the host, the career's filler on both, both medals in, no
+"never came". The start line twice per race is the title's: the load calls
++0x6C twice (flows 18 -> 30 -> 18 -> 30, both from 0x16AE5); the type and
+the event record go in once. Two faults, step 3 (**needs regen**, a wrapper
+on 0x571F0):
+- **ACCES AU LOBBY DANS 0 SEC on the host's HUD while racing.** The HUD's
+  message picker 0x571F0, online, reads the stage's mode + 0x5C as the online
+  object's lobby flag (0x57C4D) and counts down. With the career object as the
+  mode, +0x5C is the low byte of Road Rage's spawn timer for racer 3 (+0x50[3],
+  0x25910): non-zero once rivals spawn, so the host only (the guest runs no
+  spawner). The wrapper gives the call the online object's byte, then puts the
+  timer back. (+0x5D, the go-on byte, is read the same way by the online
+  results pages 0x88190 / 0x8A980, which run after the post-race puts the
+  online object back.)
+- **The results screen stayed the online table** although 0x61980 ran: the
+  lines are the filler's, the layout follows the online flags 0x61FF0 copied
+  in (+0xD6, +0xD3 from [0x5A3A69]). In a co-op career Road Rage the filler
+  wrapper clears them, as single player has them. Log: `online flags +D6 1 +D3
+  1 cleared`. The co-op Race goes through the same table: same change to do
+  for it once this passes.
+
+Run `rrc3` (after regen): as rrc2. Pass: no lobby countdown on either HUD
+while racing; both results screens single player's Road Rage page (the
+career's lines, the medal, no online table), then the online post-race (stay
+together) as before; medals as rrc2. A run with a takedown or two (or
+`TAKEDAWN_COOP_TEST_TD` on a rival) would show the in-race medal banners.
+
+### rrc3: medal order fixed (step 4)
+
+rrc3 gave gold for one takedown (targets gold 5, silver 3, bronze 1). The
+title's step at car +0x1144 (frozen into RS + 0x74) counts up, not down:
+Score::Finish 0x1989A0 writes 2 for takedowns >= rec+0x3A0 (gold 5),
+1 for >= +0x3A4 (silver 3), 0 for >= +0x3A8 (bronze 1), else 4. The single
+player's filler 0x61980 agrees: RS+0x74 2 -> text 0x332, +0xC 1, +0xC4 0,
+the same marks the Race filler 0x615D0 gives first place; 0 -> 0x334,
++0xC4 2 (third). So 0 bronze, 1 silver, 2 gold, 4 none. coopwt's mapping
+was reversed; fixed. The title's own results page was already right.
+rrc3's test saves hold a wrong gold for that event: throw them away.
+
+Run rrc5: same as rrc3 (1 host takedown) -> both copies log medal 1
+(bronze), team bronze, bronze on the results page. Then TEST_TD=20 run
+reaching 5+ -> gold.

@@ -134,3 +134,91 @@ void bo3_aiwatch_flip(void)
         }
     }
 }
+
+/* TAKEDAWN_COOP_RRWATCH=1 (tests, offline too): a career Road Rage's own
+ * state, to set the co-op one beside single player's (README "Road Rage like
+ * the career"). Whenever the stage's mode is the Road Rage object (0x4D4F48:
+ * single player's World Tour, or co-op's career base), one line when the
+ * object's state (+0x40) or a human's finish phase changes, and every 5 s:
+ * - the stage's game type (+0x1BC; the career's is 0x4D5530) and laps
+ *   (stage vtable +0x18, copied into each racer's +0x1394);
+ * - [0x73A4D0] humans, [0x73A4AC] racers, [0x73A4D4] AI, [0x73A4B4] in race,
+ *   [0x73A4A8] point to point, [0x463E48] (the start's damage handicap),
+ *   the targets 0x3C87D4..DC (only loaded with one human);
+ * - each human (0x73A4E0 + i * 0x27E0): phase +0x134C, end +0x10D8, time
+ *   limit +0x13A0 (180 s for a career human; -1 none), laps +0x1394, targets
+ *   +0x1150, medal step +0x1144 (0 bronze, 1 silver, 2 gold, 4 none), takedowns
+ *   +0x113C, damage meter +0x16C4, in race +0x16C8, clock +0x10DC;
+ * - each AI: in race +0x19A8 / +0x16C8 and its human ([+0x2440] + 0x1554). */
+static void rr_line(const char *why)
+{
+    char line[1400];
+    uint32_t st = MEM32(0x004D5690u), n, i;
+    int o;
+    if (st < 0x10000u || st >= 0x04000000u)
+        return;
+    n = MEM32(0x0073A4D0u);
+    o = snprintf(line, sizeof line,
+                 "[RRWATCH] %s: rr state %u; stage %08x type %08x; humans %u racers %u ai %u in race %u p2p %u; "
+                 "handicap %d; targets %d %d %d;",
+                 why, MEM32(0x004D4F48u + 0x40u), st, MEM32(st + 0x1BCu), n, MEM32(0x0073A4ACu), MEM32(0x0073A4D4u),
+                 MEM32(0x0073A4B4u), MEM8(0x0073A4A8u), (int)MEM32(0x00463E48u), (int)MEM32(0x003C87D4u),
+                 (int)MEM32(0x003C87D8u), (int)MEM32(0x003C87DCu));
+    for (i = 0; i < 2u && o < (int)sizeof line - 260; i++) {
+        uint32_t R = 0x0073A4E0u + 0x27E0u * i;
+        float lim, dmg, clk;
+        memcpy(&lim, (const void *)XBOX_PTR(R + 0x13A0u), 4);
+        memcpy(&dmg, (const void *)XBOX_PTR(R + 0x16C4u), 4);
+        memcpy(&clk, (const void *)XBOX_PTR(R + 0x10DCu), 4);
+        o += snprintf(line + o, sizeof line - (size_t)o,
+                      " human %u: kind %u phase %u end %u limit %.1f laps %d targets %08x step %d td %u dmg %.2f in %d clock %.1f;",
+                      i, MEM32(R + 0x1920u), MEM32(R + 0x134Cu), MEM32(R + 0x10D8u), (double)lim,
+                      (int)MEM32(R + 0x1394u), MEM32(R + 0x1150u), (int)MEM32(R + 0x1144u), MEM32(R + 0x113Cu),
+                      (double)dmg, (int)MEM32(R + 0x16C8u), (double)clk);
+    }
+    o += snprintf(line + o, sizeof line - (size_t)o, " ai");
+    for (i = 0; i < MEM32(0x0073A4D4u) && i < 6u && o < (int)sizeof line - 40; i++) {
+        uint32_t A = 0x0073F4A0u + 0x2470u * i, veh = MEM32(A + 0x2440u);
+        o += snprintf(line + o, sizeof line - (size_t)o, " %u:%u/%d>%d", i, MEM8(A + 0x19A8u), (int)MEM32(A + 0x16C8u),
+                      veh >= 0x10000u && veh < 0x04000000u ? (int)(int8_t)MEM8(veh + 0x1554u) : -9);
+    }
+    xnet_hle_log("%s; frame %u", line, MEM32(0x004A20A4u));
+}
+
+void bo3_rrwatch_flip(void)
+{
+    static int on = -1;
+    static uint32_t last_st = 0xFFFFFFFFu, last_ph[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
+    static unsigned long long next;
+    struct timespec ts;
+    unsigned long long now;
+    uint32_t stage, ph0, ph1, st;
+    if (on < 0) {
+        const char *e = TR_BUILT ? getenv("TAKEDAWN_COOP_RRWATCH") : NULL;
+        on = e && *e && *e != '0';
+    }
+    if (!on || !g_xbox_mem_offset)
+        return;
+    stage = MEM32(0x004D5690u);
+    if (stage < 0x10000u || stage >= 0x04000000u || MEM32(stage + 0x1B8u) != 0x004D4F48u) {
+        last_st = 0xFFFFFFFFu;
+        return;
+    }
+    st = MEM32(0x004D4F48u + 0x40u);
+    ph0 = MEM32(0x0073A4E0u + 0x134Cu);
+    ph1 = MEM32(0x0073A4E0u + 0x27E0u + 0x134Cu);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    now = (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
+    if (st != last_st || ph0 != last_ph[0] || ph1 != last_ph[1]) {
+        last_st = st;
+        last_ph[0] = ph0;
+        last_ph[1] = ph1;
+        rr_line("change");
+        next = now + 5000;
+        return;
+    }
+    if (now < next)
+        return;
+    next = now + 5000;
+    rr_line("5s");
+}
