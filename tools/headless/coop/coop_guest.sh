@@ -40,7 +40,13 @@ for i in $(seq 1 "${EVENTS:-1}"); do
   burst race$i 120 12; hb race$i 120 12
   # S1 only needs the car count: RACE_SECS of racing, then stop (a full online
   # race ran past 15 min headless). RACE_SECS=0: wait for the autopilot's result.
-  if [ "${RACE_SECS:-90}" = 0 ]; then wait_count '\[AUTOPILOT\] result' "$i" || true; note "result $i"
+  if [ "${RACE_SECS:-90}" = 0 ]; then
+    # the autopilot's result, or the host left mid-race (no result comes: the
+    # race ends the title's way and the results pages wait for A)
+    t=$(date +%s)
+    until [ "$(count '\[AUTOPILOT\] result')" -ge "$i" ] || [ "$(n_of '\[STAY\] the host left mid-race' "$D/log.txt")" -ge 1 ]; do
+      alive; [ $(( $(date +%s) - t )) -gt "$SCENE_TIMEOUT" ] && { note "no result $i"; break; }; sleep 0.25; done
+    note "result $i"
     burst results$i 60 5
     if [ "${AFTER_RESULT:-0}" = 1 ]; then
       # co-op: until both copies have written the team medal and saved after
