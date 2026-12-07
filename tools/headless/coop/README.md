@@ -1386,3 +1386,49 @@ No new wrapper: no regen.
    human on each copy for G2, G4, G5.
 3. `rrc0`: the same with `TAKEDAWN_COOP_RR_CAREER=0` on both, only if rrc1
    fails, to set the two side by side.
+
+### Run rrc1 (2026-12-07) and step 2 (code, not run)
+
+rrc1 (two copies, event 2, RRWATCH): humans 1 on both, host ai 3 (the
+event's), limit 180 and laps 3 from the start, targets **0 0 0**; host out by
+wreck (end 5) at 128 s with 1 takedown, guest out of time (end 2) at ~182 s;
+no 3:00 countdown on either HUD; the host's results the online Road Rage's
+(lobby countdown, online table); the host's medal sent alone ("never came"),
+then the host made the next game while the guest raced (guest: "host left").
+
+Step 2 (coopsr7.c, coopwt.c, coopresult.c, recomp_manual_pal.c; **needs
+regen**: a wrapper on 0x61780):
+- **Targets.** The track's load puts the online track's stagehed record back
+  at [0x735834] after ctx_set, so 0x25FB0 read zeros (Score::Finish 0x1989A0
+  reads it too). At the Road Rage start the event's record (s_data_buf) goes
+  back in. Log `road rage start: event data a -> b (... targets g/s/b)`.
+- **The career's game type for the whole Road Rage** (type_career), from the
+  HUD's query (+0x34, once at 0x7247F: 0x25D40 answers 9 for the career with
+  one human, 2 for the online type) or the start, until restore() (the
+  career's results are over). Readers in the race: the start, the HUD
+  (0x571F0 takedowns to the next medal, 0x731F0), 0x61FF0 (+0xD0), the
+  finish's type +0x1C (career 0x2D670: nothing for event type 7), the pause
+  menu's title (0x861C0, through 0x67820; check with PR 15). The net code
+  never reads +0x1BC.
+- **Results.** 0x62170 case 3 takes the online filler 0x61780 whenever the
+  session is online ([0x5A3A69]); the wrapper runs single player's 0x61980 in
+  its place in a co-op career Road Rage: the career's lines and the medal from
+  RS + 0x74. Log `road rage results: the career's filler ...`.
+- **Two humans** (the title's rule: 0x25460 races on while some human is
+  in). When our human is out and the partner's racer here is not
+  (bo3_res_partner_racing), the career update is held and its racing frame
+  runs instead: 0x277F0, 0x23EF0, the spawner +0x10C, each racer's 0x1938F0,
+  the session tick; state 3 / results / medal when both are out. coopwt sends
+  its medal only then. A host gone mid-race: no medal (as phase 4).
+- The guest's finish clock FLT_MAX after an end 2: the title's own finish; a
+  Road Rage's results show no time. Left as is.
+
+Run `rrc2` (cachyos3, after regen): as rrc1 (`TAKEDAWN_COOP_PICK=2`,
+`TAKEDAWN_COOP_RRWATCH=1` both, to the end). Pass: `event data ... targets
+5/3/1` and `targets 1 3 5` (0x3C87D4..DC) on both; a 3:00 countdown on both
+HUDs; the first out logs `our human is out ... the partner still races` and
+its rivals keep spawning for the partner (RRWATCH ai lines) until the partner
+is out; then both `road rage results: the career's filler` with the career's
+medal line on both screens; `finished (end e) ... medal step` on both, team
+medal in both saves (peek.sh), no "never came", no "host left". If the HUD
+or the pause menu looks wrong, note it with a frame.

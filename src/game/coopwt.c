@@ -346,6 +346,7 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
 extern int bo3_sync_on(void);
 extern int bo3_res_on(void);
 extern int bo3_res_place(void);
+extern int bo3_res_partner_racing(void);
 extern int bo3_sync_rivals(uint64_t stage_key, uint64_t *keys, uint8_t *colours, int max);
 extern int bo3_vote_track_of(uint32_t lo, uint32_t hi);
 #define CW_ROWS 3                   /* the vote's rows (VOTE_TRACKS) */
@@ -520,6 +521,20 @@ void bo3_coopwt_flip(void)
                 return;
             }
             place = shared;
+        }
+        if (bo3_res_on() && e && e->type == COOP_ROADRAGE) {
+            /* a Road Rage ends for the team when both humans are out (the
+             * title's two-human rule, coopsr7.c's hold): our medal goes out
+             * then, so the partner's comes within the wait (rrc1: "never
+             * came", the guest raced 50 s on) */
+            if (bo3_res_partner_racing())
+                return;
+            if (bo3_res_place() < 0) {
+                s_finished = 1;
+                s_started = 0;
+                CW_LOG("the host left mid-race: no medal for event %u", s_peer.pick.event);
+                return;
+            }
         }
         s_finished = 1;
         s_started = 0;

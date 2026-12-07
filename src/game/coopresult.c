@@ -516,3 +516,20 @@ int bo3_res_place(void)
     /* the host left after our finish: the place the title gave us */
     return s_gone_after ? (int16_t)MEM16(P1 + R_RS) : 0;
 }
+
+/* co-op Road Rage (coopsr7.c, coopwt.c): the title's two-human rule. The
+ * career Road Rage update (0x25460) races on while some human has not
+ * finished; in co-op the other human is the partner's racer here (host: racer
+ * 1, guest: racer 0, kind 2), which its own [0x73A4D0] loop does not see.
+ * 1 while the partner's racer has not finished here and the partner is still
+ * in the race (host: the board's gone flag; guest: not abandoned) */
+int bo3_res_partner_racing(void)
+{
+    uint32_t r;
+    if (!s_role || !s_started)
+        return 0;
+    if (s_role == 1 ? s_board.gone[1] != 0 : s_abandon != 0)
+        return 0;
+    r = racer(s_role == 1 ? 1 : 0);
+    return r && !finished(r);
+}

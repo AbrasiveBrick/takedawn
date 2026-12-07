@@ -315,6 +315,12 @@ void sub_00025C60(void) { bo3_trace_call(8, sub_00025C60_gen); }   /* region: PA
 extern void bo3_sync_rr_takedown(void (*gen)(void));
 extern void sub_00025F30_gen(void);
 void sub_00025F30(void) { bo3_sync_rr_takedown(sub_00025F30_gen); }   /* region: PAL only */
+/* co-op Road Rage (../coopsr7.c): the results' Road Rage lines and medal by
+ * the career's filler 0x61980, not the online one (0x62170 picks 0x61780 on
+ * the online flag 0x5A3A69) */
+extern void bo3_sr7_rr_filler(void (*gen)(void));
+extern void sub_00061780_gen(void);
+void sub_00061780(void) { bo3_sr7_rr_filler(sub_00061780_gen); }   /* region: PAL only */
 /* phase 3 run 4: the title's flags for the other copy after a credit between a
  * local human and a network racer (0x197340: 0x1906D0 "racer i did it to me",
  * 0x190700 "I did it to racer i") */
