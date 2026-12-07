@@ -795,16 +795,69 @@ counted (...)`, and "road rage counted n" on the 5 s line.
 3. Regression: the host's own takedowns count as before; no "counted" line
    for a takedown on a human.
 
-**Open (two humans, left as the title has it for now).** A takedown of the
-other human: the victim's copy runs 0x25F30's human-victim branch (+0x16C4 <
-0.3 -> 0x261C0: the victim's +0x16C8, the Road Rage wreck-out at 0 and +0x113C
-for the attacker's racer there), but the attacker's copy, which gets the
-credit from the record, sees a kind-2 victim and counts nothing for its own
-human. Whether a partner takedown should count in co-op Road Rage (it does in
-the title's split-screen when +0x16C4 < 0.3) is Tanguy's call. Also the mode's
-+0x68[player] flag (0x25F30 for a local human with R+0x11F1; at that human's
-next crash 0x25C60 sets every AI's +0x23F8 = 2) is not raised on the host for
-the guest.
+**Two humans:** below.
+
+### Road Rage: a takedown of the other human (static reading + code, 2026-12-06, not run)
+
+Tanguy (2026-12-06): taking down your partner counts in co-op Road Rage. The
+title decides it in 0x25F30's other branch, and the code follows it:
+
+- **The victim is kind 0 there, on its own copy** (on the attacker's copy it
+  is kind 2, and the branch does nothing). The branch: victim kind 0 and its
+  **damage meter +0x16C4 < 0.3** -> 0x261C0(victim, attacker). The attacker's
+  kind is not checked.
+- **The meter:** +0x16C4 is the Road Rage damage meter (the RR start 0x25FB0:
+  humans 1.0 - [0x463E48] * [0x3A81F8], AI 1.0; worn by 0x23D30 at hits and
+  crashes). +0x16C8 is "in the race" (1).
+- **What the title does to a human victim:** a takedown only counts when it
+  wrecks the victim. 0x261C0 takes +0x16C8 to 0 (alive count down), the meter
+  to 0, and with the mode's +0x4C raises 0x18E350(4 or 5) and sets [0x60ED34]
+  = 5: the victim's Road Rage ends, as a wreck from a crash on an empty meter
+  does (0x25C60: meter == 0 -> 0x261C0 with no attacker). With the meter at
+  0.3 or more, the takedown is credited by 0x199160 (S+0x68, boost, banner)
+  and the victim crashes and resets as usual, but Road Rage counts nothing.
+- **Co-op before this:** the victim's copy already ran that branch (wreck,
+  +0x113C on the attacker's network racer there). The attacker's copy never
+  counted for its own human: no +0x113C, no points or medal step.
+
+**Code (bo3_sync_rr_takedown, rr_partner_apply):** on the victim's copy the
+wrapper makes the same test before 0x25F30 runs (victim kind 0, attacker the
+other human, kind 2, meter < 0.3). If it passes, the title's branch runs, then
+a new acked event, **EV_RR_PARTNER** (type 5, the same queue as the
+verdicts), goes to the attacker's copy. There, 0x261C0's attacker half runs
+for its human (+0x113C, points, steps, banners). The network racer's
++0x16C8 / +0x16C4 and 0x73A4B4 are put back, because the wreck belongs to the
+victim's copy. This works whichever copy judged the takedown: 0x25F30 runs
+on the victim's copy for its own credit, or for the attacker's aftertouch
+verdict. Logs: `road rage takedown racer a on racer v (the other human)
+counted here` on the victim's copy, `road rage partner takedown ... counted
+(the victim's copy's ...)` on the attacker's, and "partner n" on the 5 s
+line.
+
+**Test switch:** `TAKEDAWN_COOP_TEST_TD=<s>h` now works on either copy:
+that copy's own car is hit by the other human's car, then crashes. Adding
+`w` (`<s>hw`) first wears that copy's own meter to 0.2, so the takedown is one
+that counts (and wrecks it).
+
+**Runs (cachyos3, a co-op Road Rage event, TAKEDAWN_COOP_SYNC=1):**
+1. Host on guest: guest `TAKEDAWN_COOP_TEST_TD=20hw`.
+   Pass:
+   - guest: "judged here" 0 on 1, then "(the other human) counted here", and
+     its Road Rage ends (wrecked) as in single-player;
+   - host: "road rage partner takedown racer 0 on racer 1 counted" once, its
+     TAKEDOWNS counter +1 and the points in its video;
+   - the host races on.
+2. Guest on host: host `TAKEDAWN_COOP_TEST_TD=20hw`, the same with the roles
+   swapped.
+3. No count: guest `TAKEDAWN_COOP_TEST_TD=20h` (full meter).
+   Pass:
+   - the takedown is credited on both copies (S+0x68) with no "counted" line
+     and no wreck;
+   - the guest crashes and resets as a human would.
+
+Not raised for the guest on the host yet: the mode's +0x68[player] flag (0x25F30
+for a local human with R+0x11F1). At that human's next crash, 0x25C60 sets
+every AI's +0x23F8 = 2.
 
 ## Phase 4: one result, the career's results and medals (code 2026-12-06, not run yet)
 
