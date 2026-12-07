@@ -33,6 +33,8 @@ extern void BO3_SUB(sub_001D2879, sub_001D2B99, sub_001D2C39)(void);   /* the ti
 /* PAL addresses (README "SR7") */
 #define STAGE_PTR    0x004D5690u    /* the stage */
 #define STAGE_MODE   0x1B8u         /* its mode object */
+#define STAGE_TYPE   0x1BCu         /* its game type (career 0x4D5530, set up by the World Tour launch 0x5F250) */
+#define CAREER_TYPE  0x004D5530u
 #define OBJ_ONLINE   0x004D5234u    /* game 0x4A74C0 + 0x2DD74, vtable 0x3A9F50 */
 #define VT_ONLINE    0x003A9F50u
 #define OBJ_RACE     0x004D4E60u    /* + 0x2D9A0, vtable 0x3AA450: career mode 0 (Race) */
@@ -69,6 +71,9 @@ static volatile long s_send_n, s_send_b, s_recv_n, s_recv_b;
 static int s_sync = 1, s_released, s_go_done, s_pol_env;
 /* the host left mid-race (guest, phase 4): the race was ended the title's way */
 static int s_host_gone;
+/* Road Rage's start ran as the career's (slot_call, +0x6C): the medal is the
+ * title's own step (+0x1144) */
+static int s_rr_career;
 /* the post-race (TAKEDAWN_COOP_SR7_POST, on by default in race / rr): once the
  * career's results screen (flow 0x210) ends, the stage's mode is the online
  * object again and the title's online post-race runs */
@@ -131,6 +136,23 @@ void bo3_sr7_count_recv(int bytes)
 static int ok_va(uint32_t v) { return v >= 0x10000u && v < 0x04000000u; }
 /* the title's data, its contiguous memory (0x80000000 up) included */
 static int ok_data(uint32_t v) { return ok_va(v) || (v >= 0x80000000u && v < 0x84000000u); }
+
+/* Road Rage's start as the career's (slot_call +0x6C). Always in a co-op Road
+ * Rage; a development build's TAKEDAWN_COOP_RR_CAREER=0 leaves the online
+ * game type in (to set the two side by side) */
+static int rr_career_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = SR7_TESTS ? getenv("TAKEDAWN_COOP_RR_CAREER") : NULL;
+        on = !(e && *e == '0');
+        if (!on)
+            xnet_hle_log("[SR7] TAKEDAWN_COOP_RR_CAREER=0: Road Rage starts with the online game type");
+    }
+    return on;
+}
+
+int bo3_sr7_rr_career(void) { return s_rr_career; }
 
 /* the defaults of the career probes, from the vtable diff (README "SR7"):
  * the lifecycle and the update of both, the network's callbacks to the online
@@ -348,7 +370,7 @@ void bo3_sr7_setup(uint32_t stage)
         xnet_hle_log("[SR7] not the online race's mode object: left alone");
         return;
     }
-    s_released = s_go_done = s_host_gone = 0;
+    s_released = s_go_done = s_host_gone = s_rr_career = 0;
     memset(s_cnt, 0, sizeof s_cnt);
     memset(s_cnt_sec, 0, sizeof s_cnt_sec);
     s_stage = stage;
@@ -561,7 +583,31 @@ static void slot_call(uint32_t slot)
         g_esp = sp + 4u + ab;
         return;
     }
-    if (how != 'o' && pvt)
+    if (slot == 27u && s_cur == M_RR && prim == s_prim && how != 'o' && pvt && rr_career_on() && ok_va(s_stage)) {
+        /* Road Rage's start (+0x6C, 0x25FB0) is single player's when the
+         * stage's game type (+0x1BC) is the career's (0x4D5530): each human's
+         * takedown targets (+0x1150 -> 0x3C87D4, from stagehed +0x3A0 when
+         * one human), its 180 s time limit (+0x13A0, which the racer's score
+         * update 0x1938F0 ends with end 2) and the medal steps (+0x1144) the
+         * HUD and 0x261C0 run on. The co-op race's stage is the online one
+         * (its type answers the online game's), so the career's type is put
+         * in for this one call only: the start compares the pointer, it
+         * calls nothing through it (README "Road Rage like the career") */
+        uint32_t was = MEM32(s_stage + STAGE_TYPE);
+        MEM32(s_stage + STAGE_TYPE) = CAREER_TYPE;
+        call_method(MEM32(pvt + 4u * slot), prim, sp, ab, &a, &d);
+        MEM32(s_stage + STAGE_TYPE) = was;
+        /* the title's medal step runs only with the targets in (one human) */
+        s_rr_career = MEM32(P1_CAR + 0x1150u) != 0u;
+        if (!s_rr_career)
+            xnet_hle_log("[SR7] road rage start: the title loaded no targets (humans %u): README G4/G5 open, "
+                         "coopwt counts the medal from stagehed this race", MEM32(0x0073A4D0u));
+        xnet_hle_log("[SR7] road rage start as the career's (type %08x for the call, %08x back): humans %u, "
+                     "p1 targets %08x (%d/%d/%d), time limit %.1f, laps %d, damage %.2f",
+                     CAREER_TYPE, was, MEM32(0x0073A4D0u), MEM32(P1_CAR + 0x1150u), (int)MEM32(0x003C87D4u),
+                     (int)MEM32(0x003C87D8u), (int)MEM32(0x003C87DCu), (double)MEMF(P1_CAR + 0x13A0u),
+                     (int)MEM32(P1_CAR + 0x1394u), (double)MEMF(P1_CAR + 0x16C4u));
+    } else if (how != 'o' && pvt)
         call_method(MEM32(pvt + 4u * slot), prim, sp, ab, &a, &d);
     if (how != 'c' && slot == 2u && s_sync && s_released && MEM32(sec + 0x60u) == 6u && s_cur >= M_RACE) {
         /* racing: the career drives the race and its finish; of the online
