@@ -3,6 +3,7 @@
  */
 #include "coopwt.h"
 #include "coop.h"
+#include "coopsr7.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -36,6 +37,8 @@ extern void BO3_SUB(sub_0001BE60, sub_0001BF80, sub_0001BF70)(void);   /* CB3Pro
 #define CW_P_MEDALS    0x386u       /* the race table's medals, -1 never played */
 #define CW_CAR_PHASE   0x134Cu      /* 1 before the GO, 2 in play, 3 finished */
 #define CW_CAR_PLACE   0x10D0u      /* int16, 1 = first */
+#define CW_CAR_MEDAL_STEP 0x1144u   /* Road Rage's medal step against the event's targets: 0 gold, 1 silver, 2 bronze, 4 none */
+#define CW_CAR_END       0x10D8u   /* the score's end (S + 8): 2 out of time, 4 / 5 wrecked (without / with a medal) */
 #define CW_CAR_TAKEDOWNS 0x113Cu    /* the takedowns the HUD shows (its takedown handler, PAL sub_000261C0) */
 
 #define CW_LOG(...) do { char _m[300]; snprintf(_m, sizeof _m, __VA_ARGS__); \
@@ -520,10 +523,22 @@ void bo3_coopwt_flip(void)
         }
         s_finished = 1;
         s_started = 0;
-        if (e && e->type == COOP_ROADRAGE) {
+        if (e && e->type == COOP_ROADRAGE && bo3_sr7_rr_career()) {
+            /* the career's own medal: the step its takedown handler (0x261C0)
+             * and the HUD keep against the event's targets (+0x1150), frozen
+             * into the result (RS + 0x74) that 0x61980 turns into the medal:
+             * 0 gold, 1 silver, 2 bronze, 4 none */
+            int step = (int)CW_M32(CW_CAR1 + CW_CAR_MEDAL_STEP);
+            medal = step == 0 ? COOP_GOLD : step == 1 ? COOP_SILVER : step == 2 ? COOP_BRONZE : COOP_NONE;
+            CW_LOG("finished (end %u): %d takedowns, the career's medal step %d (targets gold %u, silver %u, bronze %u): medal %d",
+                   CW_M32(CW_CAR1 + CW_CAR_END), td, step, e->limits.takedowns[2], e->limits.takedowns[1],
+                   e->limits.takedowns[0], medal);
+        } else if (e && e->type == COOP_ROADRAGE) {
+            /* a development build's TAKEDAWN_COOP_RR_CAREER=0 (the start
+             * with the online game type: no targets in the title) */
             medal = bo3_coop_medal(COOP_ROADRAGE, 0, td, &e->limits);
-            CW_LOG("finished: %d takedowns (gold %u, silver %u, bronze %u): medal %d", td, e->limits.takedowns[2],
-                   e->limits.takedowns[1], e->limits.takedowns[0], medal);
+            CW_LOG("finished: %d takedowns (gold %u, silver %u, bronze %u): medal %d (not the career's start)", td,
+                   e->limits.takedowns[2], e->limits.takedowns[1], e->limits.takedowns[0], medal);
         } else {
             medal = bo3_coop_medal(COOP_RACE, place, 0, NULL);
             CW_LOG("finished %d: medal %d", place, medal);

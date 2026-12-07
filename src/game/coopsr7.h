@@ -51,6 +51,9 @@ void bo3_sr7_setup(uint32_t stage);
 void bo3_sr7_peek(void);
 /* every flip (online.c bo3_online_flip) */
 void bo3_sr7_flip(void);
+/* 1 when this race's Road Rage started as the career's (its targets, time
+ * limit and medal steps are the title's own: the medal is its +0x1144) */
+int bo3_sr7_rr_career(void);
 /* the title's sendto / recvfrom (online.c xnet; any thread) */
 void bo3_sr7_count_send(int bytes);
 void bo3_sr7_count_recv(int bytes);
