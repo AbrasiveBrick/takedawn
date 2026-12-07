@@ -1072,7 +1072,7 @@ of it has run yet.
   at 0, or an AI takedown of the human with the meter under 0.3 (0x25F30),
   runs 0x261C0 on the human: its life goes, the race ends **end 4 (no medal
   yet, +0x1144 == 4) or end 5 (with one)**. Takedowns of rivals: +0x113C, and
-  with targets the medal step +0x1144 (0 gold, 1 silver, 2 bronze, 4 none),
+  with targets the medal step +0x1144 (0 bronze, 1 silver, 2 gold, 4 none),
   points (0x3F7860) and the banner 0x19A1B0. The racer's score update
   (0x1938F0) ends a human **end 2 when its clock passes +0x13A0** (not for a
   network racer). The lap counter (0x194900) ends one **end 1 at its lap
@@ -1096,7 +1096,7 @@ of it has run yet.
 | G1 targets, medal steps, banners | from the start (career type) | none (+0x1150 0) | **the start (+0x6C) runs with the stage's type = 0x4D5530 for that call** (coopsr7.c slot_call; it compares, calls nothing through it) |
 | G1 time limit 180 s, HUD countdown | yes | none (+0x13A0 = -1: the HUD counts from -1) | same fix |
 | G2 laps | stage +0x18 of the career's stage (to read: RRWATCH in single player) | the online game's laps: the Road Rage ends at the last lap (p1gate5) | open: answer the career's value once known |
-| G3 medal | 0x61980 from RS + 0x74 | coopwt's own count against stagehed | **coopwt takes the title's +0x1144** (0 gold, 1 silver, 2 bronze); results screen still the online filler (open, G3b) |
+| G3 medal | 0x61980 from RS + 0x74 | coopwt's own count against stagehed | **coopwt takes the title's +0x1144** (0 bronze, 1 silver, 2 gold); results screen still the online filler (open, G3b) |
 | G4 two humans | (split screen: waits for both) | each copy's update ends at its own human's end: on the host the spawner stops while the guest still races | open: needs [0x73A4D0] in co-op |
 | G5 rivals' human | 1 human: all rivals ahead of it | all ahead of the host (AI vehicle +0x1554 = 0) | open: Tanguy's call (split between both humans, as the title's two-human spawner does: 5 s per pair) |
 | G6 damage handicap | [0x463E48] of the career | whatever the global holds | to read |
@@ -1201,3 +1201,19 @@ while racing; both results screens single player's Road Rage page (the
 career's lines, the medal, no online table), then the online post-race (stay
 together) as before; medals as rrc2. A run with a takedown or two (or
 `TAKEDAWN_COOP_TEST_TD` on a rival) would show the in-race medal banners.
+
+### rrc3: medal order fixed (step 4)
+
+rrc3 gave gold for one takedown (targets gold 5, silver 3, bronze 1). The
+title's step at car +0x1144 (frozen into RS + 0x74) counts up, not down:
+Score::Finish 0x1989A0 writes 2 for takedowns >= rec+0x3A0 (gold 5),
+1 for >= +0x3A4 (silver 3), 0 for >= +0x3A8 (bronze 1), else 4. The single
+player's filler 0x61980 agrees: RS+0x74 2 -> text 0x332, +0xC 1, +0xC4 0,
+the same marks the Race filler 0x615D0 gives first place; 0 -> 0x334,
++0xC4 2 (third). So 0 bronze, 1 silver, 2 gold, 4 none. coopwt's mapping
+was reversed; fixed. The title's own results page was already right.
+rrc3's test saves hold a wrong gold for that event: throw them away.
+
+Run rrc5: same as rrc3 (1 host takedown) -> both copies log medal 1
+(bronze), team bronze, bronze on the results page. Then TEST_TD=20 run
+reaching 5+ -> gold.
