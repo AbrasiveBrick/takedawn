@@ -152,6 +152,37 @@ static int rr_career_on(void)
 
 int bo3_sr7_rr_career(void) { return s_rr_career; }
 
+/* the career's game type on the stage for a co-op Road Rage, as single
+ * player's stage has it (0x5F250): from Road Rage's start (or the HUD's
+ * query before it) until the race's results are over (restore). What reads
+ * it in the race: the Road Rage start (targets, 180 s), the HUD (0x571F0: the
+ * takedowns to the next medal; 0x731F0), the results (0x61FF0: +0xD0 the
+ * career's lines and medal), the finish's type +0x1C (the career's 0x2D670
+ * does nothing for a Road Rage, event type 7; the online one's 0x20DE0
+ * nothing at all). The net code never reads it (README "Road Rage like the
+ * career", run rrc2) */
+static uint32_t s_type_stage, s_type_was;
+
+static void type_career(uint32_t stage, const char *why)
+{
+    if (s_type_stage || !ok_va(stage))
+        return;
+    s_type_stage = stage;
+    s_type_was = MEM32(stage + STAGE_TYPE);
+    MEM32(stage + STAGE_TYPE) = CAREER_TYPE;
+    xnet_hle_log("[SR7] road rage: the stage's game type %08x -> %08x (the career's), %s", s_type_was, CAREER_TYPE, why);
+}
+
+static void type_restore(const char *why)
+{
+    if (!s_type_stage)
+        return;
+    if (ok_va(s_type_stage) && MEM32(s_type_stage + STAGE_TYPE) == CAREER_TYPE)
+        MEM32(s_type_stage + STAGE_TYPE) = s_type_was;
+    xnet_hle_log("[SR7] road rage: the stage's game type back to %08x (%s)", s_type_was, why);
+    s_type_stage = s_type_was = 0;
+}
+
 /* the defaults of the career probes, from the vtable diff (README "SR7"):
  * the lifecycle and the update of both, the network's callbacks to the online
  * object, the class queries by caller */
@@ -319,6 +350,7 @@ static void restore(const char *why)
         MEM32(s_prim) = s_prim_vt;
         xnet_hle_log("[SR7] vtable of %08x back to %08x (%s)", s_prim, s_prim_vt, why);
     }
+    type_restore(why);
     s_prim = s_prim_vt = s_sec = s_sec_vt = s_stage = 0;
     ctx_restore();
 }
@@ -512,6 +544,55 @@ static void seen(uint32_t slot, uint32_t from, uint32_t eax, char how)
                      MEM32(P1_CAR + 0x134Cu));
 }
 
+extern void sub_000277F0(void);     /* the mode's per-frame start (ecx this) */
+extern void sub_00023EF0(void);     /* Road Rage's racing frame: damage looks */
+extern void sub_001938F0(void);     /* a score object's update (eax the score) */
+extern int bo3_res_partner_racing(void);    /* coopresult.c */
+static long s_rr_held;
+
+static void rr_hold_frame(uint32_t self)
+{
+    uint32_t a = 0, d = 0, n, i, sp;
+    if (!s_rr_held++)
+        xnet_hle_log("[SR7] road rage: our human is out (end %u), the partner still races: the racing frame goes on "
+                     "(spawner, score updates) until it is out too (frame %u)", MEM32(P1_CAR + 0x10D8u), MEM32(FRAME));
+    call_title(sub_000277F0, 0, self, NULL, 0);
+    call_title(sub_00023EF0, 0, 0, NULL, 0);
+    /* the spawner, as the update calls it: [this] + 0x10C, no stack args */
+    sp = g_esp;
+    PUSH32(g_esp, 0u);                  /* a return address slot for call_method */
+    call_method(MEM32(VT_RR + 0x10Cu), self, g_esp, 0, &a, &d);
+    g_esp = sp;
+    n = MEM32(0x0073A4ACu);
+    for (i = 0; i < n && i < 8u; i++) {
+        uint32_t r = MEM32(0x0073A4B8u + 4u * i);
+        if (ok_va(r))
+            call_title(sub_001938F0, r + 0x10D0u, 0, NULL, 0);
+    }
+}
+
+/* the results' Road Rage filler (wrapper on 0x61780, recomp_manual_pal.c;
+ * esi the results). 0x62170's case 3 (mode +0x30 = 3) takes the online
+ * Road Rage's 0x61780 whenever the session is online ([0x5A3A69], copied to
+ * +0xD6), single player's 0x61980 otherwise: with the career's type on the
+ * stage (+0xD0 from 0x61FF0) its lines (0x330 / 0x331 / 0x323) and the medal
+ * from the frozen step (RS + 0x74: +0xC, +0xC4), which 0x62170 then hands to
+ * the career's pending medal as for a Race. A co-op career Road Rage takes
+ * single player's filler; any other online Road Rage the title's. */
+extern void sub_00061980(void);
+void bo3_sr7_rr_filler(void (*gen)(void))
+{
+    if (s_cur == M_RR && s_type_stage && ok_va(g_esi)) {
+        xnet_hle_log("[SR7] road rage results: the career's filler 0x61980 (career lines %u, end %u, step %d)",
+                     MEM8(g_esi + 0xD0u), MEM32(0x0073BBB8u), (int)MEM32(0x0073BC24u));
+        sub_00061980();             /* in 0x61780's place: same esi, same return */
+        xnet_hle_log("[SR7] road rage results: line %08x, kind %u, medal %d", MEM32(g_esi + 4u), MEM32(g_esi + 0xCu),
+                     (int)MEM32(g_esi + 0xC4u));
+        return;
+    }
+    gen();
+}
+
 static void slot_call(uint32_t slot)
 {
     uint32_t sp = g_esp, self = g_ecx, from = MEM32(sp), ab = k_argb[slot];
@@ -563,6 +644,24 @@ static void slot_call(uint32_t slot)
     if (slot == 2u && s_cur == M_RACE && sec && s_released && prim == s_prim && !s_host_gone &&
         MEM32(sec + 0x60u) == 6u && bo3_res_abandoned())
         host_gone_end(sec);
+    if (slot == 2u && s_cur == M_RR && sec && s_released && how != 'o' && prim == s_prim &&
+        MEM32(prim + 0x40u) == 2u && MEM32(P1_CAR + 0x134Cu) == 3u && bo3_res_partner_racing()) {
+        /* co-op Road Rage, the title's two-human rule: its update (0x25460)
+         * races on while some human has not finished, but its loop counts
+         * only this copy's human ([0x73A4D0] 1). While the partner still
+         * races here, the update's racing frame runs as the title runs it
+         * with a human left: 0x277F0, 0x23EF0, the rival spawner (+0x10C),
+         * each racer's score update (its tail); not the "all finished" step
+         * (state 3, results, results screen) */
+        rr_hold_frame(prim);
+        session_tick();
+        s_cnt[slot]++;
+        s_cnt_sec[slot]++;
+        seen(slot, from, 0, 'r');
+        g_eax = 0;
+        g_esp = sp + 4u + ab;
+        return;
+    }
     if (slot == 2u && s_cur == M_RACE && sec && s_released && how != 'o' && prim == s_prim &&
         MEM32(prim + 0x40u) == 2u && bo3_res_hold()) {
         /* phase 4 (coopresult.c): the local human has finished, its shared
@@ -580,28 +679,34 @@ static void slot_call(uint32_t slot)
         g_esp = sp + 4u + ab;
         return;
     }
+    if ((slot == 13u || slot == 27u) && s_cur == M_RR && prim == s_prim && how != 'o' && pvt && rr_career_on())
+        type_career(s_stage, slot == 27u ? "its start (+0x6C)" : "the HUD's query (+0x34)");
     if (slot == 27u && s_cur == M_RR && prim == s_prim && how != 'o' && pvt && rr_career_on() && ok_va(s_stage)) {
-        /* Road Rage's start (+0x6C, 0x25FB0) is single player's when the
-         * stage's game type (+0x1BC) is the career's (0x4D5530): each human's
-         * takedown targets (+0x1150 -> 0x3C87D4, from stagehed +0x3A0 when
-         * one human), its 180 s time limit (+0x13A0, which the racer's score
-         * update 0x1938F0 ends with end 2) and the medal steps (+0x1144) the
-         * HUD and 0x261C0 run on. The co-op race's stage is the online one
-         * (its type answers the online game's), so the career's type is put
-         * in for this one call only: the start compares the pointer, it
-         * calls nothing through it (README "Road Rage like the career") */
-        uint32_t was = MEM32(s_stage + STAGE_TYPE);
-        MEM32(s_stage + STAGE_TYPE) = CAREER_TYPE;
+        /* Road Rage's start (+0x6C, 0x25FB0) is single player's with the
+         * career's game type on the stage (type_career): each human's takedown
+         * targets (+0x1150 -> 0x3C87D4, from the event's stagehed record at
+         * [0x735834] + 0x3A0 when one human), its 180 s time limit (+0x13A0,
+         * ended by the score update 0x1938F0 with end 2) and the medal steps
+         * (+0x1144; Score::Finish 0x1989A0 reads the same record). The track's
+         * load put the online track's record back at [0x735834] after our
+         * setup (rrc1: targets 0 0 0): the event's record goes in again */
+        uint32_t data_was = MEM32(EVENT_DATA);
+        if (s_ctx && s_data_buf && data_was != s_data_buf) {
+            MEM32(EVENT_DATA) = s_data_buf;
+            xnet_hle_log("[SR7] road rage start: event data %08x -> %08x (the event's stagehed record, targets %.0f/%.0f/%.0f)",
+                         data_was, s_data_buf, (double)MEMF(s_data_buf + 0x3A0u), (double)MEMF(s_data_buf + 0x3A4u),
+                         (double)MEMF(s_data_buf + 0x3A8u));
+        }
         call_method(MEM32(pvt + 4u * slot), prim, sp, ab, &a, &d);
-        MEM32(s_stage + STAGE_TYPE) = was;
         /* the title's medal step runs only with the targets in (one human) */
-        s_rr_career = MEM32(P1_CAR + 0x1150u) != 0u;
+        s_rr_career = MEM32(P1_CAR + 0x1150u) != 0u && MEM32(0x003C87D4u) != 0u;
         if (!s_rr_career)
-            xnet_hle_log("[SR7] road rage start: the title loaded no targets (humans %u): README G4/G5 open, "
-                         "coopwt counts the medal from stagehed this race", MEM32(0x0073A4D0u));
-        xnet_hle_log("[SR7] road rage start as the career's (type %08x for the call, %08x back): humans %u, "
+            xnet_hle_log("[SR7] road rage start: the title loaded no targets (humans %u, pointer %08x, %d/%d/%d): "
+                         "coopwt counts the medal from stagehed this race", MEM32(0x0073A4D0u), MEM32(P1_CAR + 0x1150u),
+                         (int)MEM32(0x003C87D4u), (int)MEM32(0x003C87D8u), (int)MEM32(0x003C87DCu));
+        xnet_hle_log("[SR7] road rage start as the career's (stage type %08x): humans %u, "
                      "p1 targets %08x (%d/%d/%d), time limit %.1f, laps %d, damage %.2f",
-                     CAREER_TYPE, was, MEM32(0x0073A4D0u), MEM32(P1_CAR + 0x1150u), (int)MEM32(0x003C87D4u),
+                     MEM32(s_stage + STAGE_TYPE), MEM32(0x0073A4D0u), MEM32(P1_CAR + 0x1150u), (int)MEM32(0x003C87D4u),
                      (int)MEM32(0x003C87D8u), (int)MEM32(0x003C87DCu), (double)MEMF(P1_CAR + 0x13A0u),
                      (int)MEM32(P1_CAR + 0x1394u), (double)MEMF(P1_CAR + 0x16C4u));
     } else if (how != 'o' && pvt)
