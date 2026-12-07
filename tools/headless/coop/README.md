@@ -1184,3 +1184,127 @@ Checks (both logs, videos):
 6. pz4: the guest's `Retry is the host's to pick: not taken`, its menu stays.
 7. The menu's own event-5 arguments (`menu choice ... (a1 a3)`): ours are
    0x559704, 0 until a real choice is seen (0x6B760 / 0x675D0 read a2 only).
+
+## Phase 6: pacing (the leading human) and the contact hand-off (code 2026-12-07, not run)
+
+Static reading (PAL text.asm) and code on branch claude/project-thread-njamah,
+nothing run. Both only with `TAKEDAWN_COOP_SYNC=1`; both **need a regen**
+(new marks in config/pal/patches_coop.json, a new wrapper on 0x112550).
+
+### Pacing: how the title does it
+
+Per frame, each AI car's **0x1066A0** (esi the car, from its update
+0x104DF0) picks "its human" into car **+0x1554**: 0 with one human
+([0x73A4D0] = 1), else the AI's racer index parity (two-player split
+screen). Then:
+- **+0x1558** = 2 when the AI is ahead of that human, 3 when behind: the
+  title's race order **0x194500**(ecx = human S, edx = AI S; al 1 when edx's
+  is ahead: finish order, then lap / node / distance);
+- **+0x155C** = clamp((+0x1560[human] - c) * k): the closeness from the
+  squared distance, which 0x105F00 fills for the player pool only;
+- +0x153E = behind.
+
+The AI's driving reads them (driving state ebx, [ebx+0x7A0] the racer):
+0x173930 the speed floor (its human's car speed +0xBC; catch-up speed
+0x172FC0 when behind, 0x172E60 when ahead); 0x172790 no catch-up while its
+human crashes (+0x18FA); 0x173760 the boost +0x9DC = (1 + closeness) * k
+when behind (and a human just behind the AI); Road Rage's spawner 0x25910
+places the rivals around their human (README "Road Rage rivals"). Each finds
+the human as **0x73A4E0 + 0x27E0 * [car+0x1554]**, the player pool, which
+online holds only the local human. So on the host every rival paces the host,
+whoever leads. (0x169E70, the AI's choice of a human to fight, also takes
+0x73A4E0 with one human; left as it is.)
+
+### Pacing: the change (src/game/coopace.c, host only)
+
+Marks (config/pal/patches_coop.json, appended to patches.json by
+port_config.py; tools/region/check.py skips them):
+
+| mark | va | does |
+|---|---|---|
+| sp_pick | 0x10670B | the leading human: 0x194500 on the two humans' S (host racer 0x73A4E0, guest = racer 1, a network racer), once a frame; a human who has finished no longer counts. Guest leads: +0x1554 = 1 and +0x1564 = squared distance to the guest's car (car +0x204 matrix, +0x30) |
+| sp_human | 0x106725 | eax (the human) = the guest's racer when +0x1554 is 1 |
+| sp_crash | 0x1727E1 | the same in 0x172790 |
+| sp_speed | 0x1739A5 | ecx (the human's car) = the guest's car (racer table 0x64B69C; a network racer has no +0x2440) |
+| sp_near | 0x1738A0 | 0x173760's "a human just behind": the guest's racer reads kind 0 |
+| rr_human | 0x25971 | Road Rage spawner: ecx = the guest's racer when +0x1554 is 1 |
+| rr_car1..3 | 0x25A23, 0x25ADD, 0x25B7B | edx (the human's car) = the guest's car |
+
+`TAKEDAWN_COOP_PACE=0` keeps the title's choice (the host). Log:
+`[PACE] host: the rivals pace the guest (leading); frame N` at each change,
+`[PACE] host: last race, N rival picks, M on the guest` at the next race.
+
+First-run checks (one short Race, the guest driven ahead, e.g. autopilot on
+the guest, nothing on the host):
+- `[PACE]` lines flip to the guest when it leads (sync_report places).
+- picks > 0: sp_pick fires (0x10670B is a join point: both branches).
+- The rivals end near the guest, not the host (positions in the 5 s line).
+- No crash in 0x173930 / 0x25910 (the guest's car pointer).
+- Road Rage: rivals spawn around the leading human.
+
+### Contact hand-off: what the title does
+
+Car on car: **0x112550**(pair; +0x24 / +0x28 the collision objects, [obj+0xC]
+the car). Above the impact threshold, car a crashes (0x10DFD0(0x64AFF8, car,
+idx), edi = the pair, esi 0) when **0x39B170[class a * 7 + class b]** says so,
+then the same for b. Class **0x10FF20** (0 a car this copy runs, 1 a network
+car). Row 1 is all zero: a car crashes only on its owner's copy, against
+that copy's (delayed) view of the other car. Two humans live with that. For a
+rival and the guest, the host judges against a delayed guest while the guest
+saw the contact on time: the plan's "the guest's rams are resolved on the
+host against a delayed copy of the guest".
+
+The network car's update **0x10F6A0**, on a new record (+0x1A94): record not
+crashed (+0x1A24 0) and the car crashed (+0x210) -> respawn 0x115070, reset
+vt+0xC; record crashed and the car not -> **0x10E050** (the title's crash),
+then follows the stream (0x10F430).
+
+### Contact hand-off: the change (coopsync.c, `TAKEDAWN_COOP_HANDOFF=1`)
+
+Off by default until runs measure it (`=in,out` sets the distances, default
+12 and 30 units).
+- **Who judges** the crash of a rival from the guest's car, per rival: the
+  host (the owner) normally; the guest while the guest's car is within 12 of
+  the rival and the host's is not. The host decides and sends EV_HAND (event
+  type 6, the acked events of phase 3) and stops judging at once; back
+  (EV_HAND 0) when the guest is beyond 30, or the host within 12, for 0.5 s
+  and the rival not in a handed crash; the host judges again once the guest
+  has acked it (a few frames where nobody judges, never both).
+- **The table entry, per call** (wrapper on 0x112550, this pair only): the
+  host reads [rival class][guest class] as 0; the guest reads [proxy class
+  (1)][guest class (0)] as [0][0], so the title's own 0x112550 crashes the
+  proxy there (0x10DFD0 -> 0x10E050, the judge 0x197730).
+- **The crash** goes to the host as EV_CRASH (type 7); the host crashes its AI
+  with **0x10DFD0**(0x64AFF8, car, idx), esi 0, edi 0 (a track trigger's way,
+  as test_td does). Its records then carry the crash (SR4).
+- **The guest keeps its crash** until the host's records show it: after the
+  per-peer tail took the proxy's record (bo3_sync_peer_tick), while the record
+  says not crashed, its "new" flag +0x1A94 is dropped, so 0x10F6A0 does not
+  reset the proxy; at most 1.5 s, then the title's reset (logged).
+- **The takedown** for a handed crash is the guest's to judge
+  (bo3_sync_takedown: the guest judges its proxy, the host skips its own
+  credit for that AI); the verdict travels as phase 3's (type 0, applied by
+  0x102B70 with the guest's P). An attacker other than the guest (AI j, the
+  host) for a handed crash cannot be expressed through 0x102B70 (both racers
+  the host's): logged "neither racer is the other copy's" and dropped.
+
+Log lines: `[SYNC] guest: racer k's contacts with our car judged here
+(hand-off)`, `... crashed by the guest's car here (hand-off)`, `[SYNC] host:
+racer k crashed as the guest judged it`, `... crash in the host's records`,
+`... never came from the host (1.5 s)`.
+
+First-run checks (`S1_ENV="TAKEDAWN_COOP_SYNC=1 TAKEDAWN_COOP_HANDOFF=1"`,
+the guest driven into the pack, e.g. TAKEDAWN_COOP_TEST_TD style or the
+autopilot):
+- hand-offs happen and come back (counts in the log), never both judging.
+- A guest ram that wrecks a proxy on the guest wrecks the AI on the host
+  within ~RTT; the guest's proxy does not snap back (video), then follows
+  the host's crash stream when it comes (a jump is expected there: the two
+  crash simulations differ; measure it).
+- The guest is credited (banner on the guest, count on both, phase 3's line).
+- Takedown parity (plan phase 6): guest vs host takedown rate over 10 races,
+  with and without the switch.
+Open: 0x113CC0 (a crashed car hitting another, 0x10FF90) and the other table
+readers (0x111AB0, 0x1131D0) are not handed off; the crash info the host's
+0x10DFD0 gets is none (the guest's pair is not sent), so the host's crash
+direction is its own.

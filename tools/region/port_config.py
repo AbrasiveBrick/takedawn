@@ -79,6 +79,10 @@ def main():
     about = (lead +
              'each note starts with the NTSC-U address it came from and keeps its NTSC-U addresses. '
              + src['about'])
+    # the target's own patches (PAL only: World Tour co-op), kept across a re-port
+    own = os.path.join(out_dir, 'patches_coop.json')
+    if os.path.exists(own):
+        out += json.load(open(own))['patches']
     json.dump({'about': about, 'patches': out}, open(os.path.join(out_dir, 'patches.json'), 'w'), indent=2)
     print('patches:', len(out))
 
