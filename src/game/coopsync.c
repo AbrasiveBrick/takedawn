@@ -741,8 +741,6 @@ static const char *ev_name(int type)
     return type >= 0 && type < (int)(sizeof k_ev_name / sizeof k_ev_name[0]) ? k_ev_name[type] : "?";
 }
 
-int bo3_sync_role(void) { return s_role; }
-
 uint32_t bo3_sync_ctl_push(int type, int arg)
 {
     sync_ev *e;
