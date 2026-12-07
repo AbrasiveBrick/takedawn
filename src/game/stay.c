@@ -367,6 +367,22 @@ void bo3_stay_peer_left(const char *name, int why)
     s_host_left = 1;
 }
 
+/* co-op (coopsr7.c): the host left mid-race and the guest's race ended the
+ * online race's own way: no staying together after it (the host is gone,
+ * or made a new game the guest was not asked into). The title goes on by
+ * itself: its room finds the game gone, its own message box, then the
+ * online page (xboxlive.c xl_gone). Races that ended normally keep it. */
+void bo3_stay_host_gone_midrace(void)
+{
+    if (s_stay.state == STAY_IDLE)
+        return;
+    ST_LOG("the host left mid-race: no staying together, the title's own way (state was %d)", (int)s_stay.state);
+    s_stay.state = STAY_IDLE;
+    s_car_skip = 0;
+    if (s_wait)
+        st_wait_set(0);
+}
+
 void bo3_stay_wait_end(void)
 {
     if (g_xbox_mem_offset)

@@ -144,6 +144,8 @@ void bo3_stay_lobby_select(void (*title_fn)(void));
 /* a player of the race said it quit on its results (the TKRX "left" word,
  * react.c): when it is our host, our results box ends at once */
 void bo3_stay_peer_left(const char *name, int why);
+/* co-op: the host left mid-race (coopsr7.c): no staying together this time */
+void bo3_stay_host_gone_midrace(void);
 /* the wait message ends here (the guest's timeout shows the title's box) */
 void bo3_stay_wait_end(void);
 /* the guest's wait ended with our own line (the host left, the game is

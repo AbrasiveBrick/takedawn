@@ -6,6 +6,7 @@
 #include "coopsr7.h"
 #include "coopwt.h"
 #include "coop.h"
+#include "stay.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -462,6 +463,7 @@ static void host_gone_end(uint32_t online)
     xnet_hle_log("[SR7] the host left: 0x2B400 -> %u; our human phase %u, end %u (2: out, no medal), "
                  "module next %08x step %u (state was %u)", r, MEM32(P1_CAR + 0x134Cu), MEM32(P1_CAR + 0x16D0u + 8u),
                  MEM32(MODULE_NEXT), MEM32(MODULE_STEP), st);
+    bo3_stay_host_gone_midrace();   /* no staying together after it: the title's own way to the online page */
 }
 
 static void seen(uint32_t slot, uint32_t from, uint32_t eax, char how)
