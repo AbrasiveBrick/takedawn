@@ -1099,3 +1099,88 @@ Checks for the first run (guest log):
 - After: where the guest lands (stay together: THE HOST LEFT line, the online
   page or its own lobby), no hang, no crash; video of the guest.
 - The host's copy in the `=s` run: it leaves the race to the lobby path.
+
+## Phase 6: pause and retry, shared (static reading + code, 2026-12-06, not run yet)
+
+Tanguy: as close to the single-player career as possible, with the title's
+own pause and Retry; the host picks, the guest follows. Code: src/game/coopause.c
+(career base, `TAKEDAWN_COOP_SYNC=1`; the events ride phase 3's acked
+race-link events, types 8-13). No regen (no new wrapper of a title function).
+
+### How the career pauses (PAL text.asm, default.xbe)
+
+| what | where | notes |
+|---|---|---|
+| Start asks a pause | career Race update 0x248D0 at **0x24B7B** (RR 0x25460 at 0x2571C) | racing, [0x4D569C] = -1, [0x753043] = 0: for each pad slot in use (0x4CFE10, 2 x 0x24), Start (0x17AF0) -> **[0x4D56A0] = the slot** |
+| the pause itself | game frame 0x16FB0 at 0x1704B (game 0x4A74C0 + 0x2E1E0 / + 0x2E1DC / + 0x2E1E4) | ask taken: **[0x4D569C] = pad** (paused by), sound paused (0x1B5AA0(1)), [+0x706C + 0xB7C] = 1; no sim steps while paused (0x16B90); a paused frame runs 0x17120: the session's pumps 0xFCA70 (the per-peer tail 0x101FF0 among them) and 0xFCCF0, and the flow |
+| end of pause | the same, 0x170BA | **[0x4D56A4]** (asked) == [0x4D569C]: unpaused; another pad's ask is dropped |
+| to the pause menu | state 0x30's 0x675D0 event 4 / state 0xA8's 0x67910: paused and no end asked -> flow 0xEE66CE78:0x94413EE6 | menu 0x559704 (0x861C0) |
+| the menu's choice | flow state's event 5, a2 = the code | **state 0x90** (vt 0x3AC4C0: 0x6B760, base 0x67960): 6 Resume (flow 0x6B01A028), **7 / 8 Retry**, 0xB Quit (0x61FF0, lobby module 0x4D4328), 0x4C / 0x4D sub-menus; then [0x4D56A4] = [0x4D569C]. State 0x30 (vt 0x3AC44C: 0x675D0, base 0x67820; online's 0x2A720 opens the same menu): +0x58 0 -> 0x67650(code): 6 Resume (online's: [0x41218D] = 0), 9 Retire, 0xB Quit, 0x40 0x27120 for a mode whose +0x90 is 6 (none of Race / RR / online) |
+| Retry | 0x6B7EB: stage + 0x1BC's vtable +0x18 | the stage's event sequence (0x5FCD0 sets 0x4D5590, vt 0x3A95F0, for any game record start, online's too): **0x2DBC0** back to its first stage, 0x2DC70: stage keys, flow 0x37AAA797:0x94413FA7, **module step [0x4D56D4] = 8** (this race again). The post-race Retry (0x6BAD0 at 0x6BB8E) is the same call. 0x4D5530 (vt 0x3A9E1C, +0x18 0x2D640) is the other sequence (code 8's 0x2D6C0 when its +0x30 is 2) |
+
+Flow states are one-entry handlers of a two-entry vtable (the second is the
+base class's handler: 0x675D0 jumps to [vt + 4]). SR7's flow trace gave each
+traced state a one-entry table: fixed (two entries, the second the class's).
+
+### The design (coded)
+
+- **Pause**: the host's Start pauses the host the title's way; the host
+  tells the guest (EV_PAUSE), whose copy then asks its own pause (its pad,
+  [0x4D56A0]) and gets the career's pause and menu. The guest's Start is
+  taken back at the flip (before the next frame takes it) and asked of the
+  host (EV_ASK_PAUSE): the host pauses as if its own pad asked, then as
+  above. Every pause and end of pause starts on the host, so both race
+  clocks stop and start one trip apart in the same direction.
+- **Resume**: the host's runs as the title's; the host tells the guest
+  (EV_RESUME) when the title asks the end of its pause; the guest's menu
+  answers Resume through the menu state's own handler (as the menu does).
+  The guest's Resume is held (its menu stays) and asked of the host
+  (EV_ASK_RESUME); the host's menu answers Resume, then as above.
+- **Retry**: the host's only. Its choice is held until the guest acks
+  EV_RETRY (2 s at most), then the host's handler runs it; the guest's menu
+  answers the same code when it gets it (not paused there: its pause first;
+  not in its pause menu 3 s on: state 0x90's handler anyway, the retry's code
+  is the stage's sequence, not the menu's). The guest's Retry is not taken.
+  A retry counts on both (bo3_pause_attempt): the race-link events' race id
+  is (race & 0xFF) | attempt << 8, so the last attempt's late events are old.
+- **Quit**: the host's waits for the ack of EV_QUIT the same way, then
+  leaves; the guest's pause ends (Resume) so the host-left ending (PR 11)
+  runs. A pause the host can no longer end (bo3_res_abandoned) ends on the
+  guest the same way. The guest's Quit is its own (it leaves).
+- Retire (state 0x30's 9) and the sub-menus are each copy's own.
+
+Log lines: `[PAUSE]`; the flow trace now also logs states 0x90 and 0xA8.
+
+### Test switch and first-run checks
+
+`TAKEDAWN_COOP_TEST_PAUSE=<s>[g][r][x]` (both copies, not in release builds):
+s seconds into the race the host's human (g: the guest's) presses Start;
+4 s later that human's menu answers Resume (r: the host's answers Retry; x:
+the guest's answers Retry 2 s in, not taken, and the host's Resume 4 s in).
+Up to twice a process (a Retry races again).
+
+    S1_ENV="TAKEDAWN_COOP_SYNC=1 TAKEDAWN_COOP_TEST_PAUSE=30"  tools/headless/coop/run_pair.sh pz1
+    S1_ENV="TAKEDAWN_COOP_SYNC=1 TAKEDAWN_COOP_TEST_PAUSE=30g" tools/headless/coop/run_pair.sh pz2
+    S1_ENV="TAKEDAWN_COOP_SYNC=1 TAKEDAWN_COOP_TEST_PAUSE=30r" tools/headless/coop/run_pair.sh pz3
+    S1_ENV="TAKEDAWN_COOP_SYNC=1 TAKEDAWN_COOP_TEST_PAUSE=30x" tools/headless/coop/run_pair.sh pz4
+
+Checks (both logs, videos):
+1. Which state is the career's pause menu: `[PAUSE] ... flow state 90
+   entered` (or 30 / A8), `[SR7] flow state 90 event ...`. The test's choice
+   needs it current (`not in a pause menu` otherwise: say which state was).
+2. pz1: `paused by -1 -> 0` on both, within one trip; the pause menu on both
+   videos, the race frozen on both; `end of pause` and `-1` on both; race
+   times on both (coopsync's 5 s line, coopresult's clocks) still agree.
+3. While paused: does the other car / do the rivals jump on resume? (the
+   records' times vs the session's shared clock 0x5A3A28 while paused); the
+   link stays up (SR7 2 s lines: link, silent).
+4. pz2: `our Start: a pause asked of the host`, the host's `the guest's
+   Start: our pause asked`, then as pz1; the guest's Resume held and asked.
+5. pz3: `Retry: event n to the guest`, `answers 7 (the guest has it)`, the
+   guest's `answers 7 (the host's word)`, module step 8 on both, both load
+   the race again, the online start handshake runs again (SR7 start line),
+   `[SYNC] ... the pause and the retry shared (attempt 1)`, rivals again on
+   the guest, the race to its end, one result, medals agree.
+6. pz4: the guest's `Retry is the host's to pick: not taken`, its menu stays.
+7. The menu's own event-5 arguments (`menu choice ... (a1 a3)`): ours are
+   0x559704, 0 until a real choice is seen (0x6B760 / 0x675D0 read a2 only).

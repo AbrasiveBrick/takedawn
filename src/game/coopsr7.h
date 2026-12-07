@@ -35,7 +35,7 @@
 
 #define BO3_SR7_SLOTS    68u          /* the mode base class: +0x00 .. +0x10C (Road Rage: +0x10C its rival spawner 0x25910) */
 #define BO3_SR7_VA_BASE  0xFE7F4000u
-#define BO3_SR7_FLOWS    8u           /* flow states traced */
+#define BO3_SR7_FLOWS    10u          /* flow states traced (0x90, 0xA8: the race's pause, phase 6) */
 #define BO3_SR7_FVA_BASE (BO3_SR7_VA_BASE + 0x200u)
 #define BO3_SR7_VA_END   (BO3_SR7_FVA_BASE + BO3_SR7_FLOWS * 4u)
 
@@ -54,5 +54,11 @@ void bo3_sr7_flip(void);
 /* the title's sendto / recvfrom (online.c xnet; any thread) */
 void bo3_sr7_count_send(int bytes);
 void bo3_sr7_count_recv(int bytes);
+/* phase 6 (coopause.c): a co-op race on the career base right now */
+int bo3_sr7_career_on(void);
+/* phase 6: runs flow state FLOW + off's own handler (the title's, not ours)
+ * with (ev, a1, a2, a3), as the flow manager does when a menu answers;
+ * 0 when off is not a traced state */
+int bo3_sr7_flow_send(uint32_t off, uint32_t ev, uint32_t a1, uint32_t a2, uint32_t a3);
 
 #endif

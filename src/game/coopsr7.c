@@ -7,6 +7,7 @@
 #include "coopwt.h"
 #include "coop.h"
 #include "stay.h"
+#include "coopause.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -598,7 +599,8 @@ static const bo3_sr7_fn k_thunk[BO3_SR7_SLOTS] = {
  * one entry, its handler (event, a, b, c; ret 16). Ours logs each call that
  * is not a plain tick, then calls the title's. ---- */
 #define FLOW_MGR 0x00567490u
-static const uint32_t k_flow_off[BO3_SR7_FLOWS] = { 0x018u, 0x178u, 0x210u, 0x228u, 0x240u, 0x4D8u, 0x030u, 0x1C8u };
+static const uint32_t k_flow_off[BO3_SR7_FLOWS] = { 0x018u, 0x178u, 0x210u, 0x228u, 0x240u, 0x4D8u, 0x030u, 0x1C8u,
+                                                     0x090u, 0x0A8u };
 static uint32_t s_flow_vt[BO3_SR7_FLOWS], s_flow_ours;
 static uint32_t s_flow_seen[BO3_SR7_FLOWS][8];
 
@@ -610,6 +612,14 @@ static void flow_call(uint32_t i)
         s_flow_seen[i][ev]++;
         xnet_hle_log("[SR7] flow state %X event %u (%08x %08x %08x) from %08x, frame %u",
                      k_flow_off[i], ev, a1, a2, a3, MEM32(sp), MEM32(FRAME));
+    }
+    if (bo3_pause_flow(k_flow_off[i], ev, a1, a2, a3)) {
+        /* phase 6 (coopause.c): a choice in the race's pause menu that the
+         * other copy hears first (the host's Retry / Quit), or that the host
+         * makes for both (the guest's Resume, Retry): not passed on now */
+        g_eax = 0;
+        g_esp = sp + 20u;
+        return;
     }
     if (k_flow_off[i] == 0x210u && ev == 5u && s_post && s_cur >= M_RACE && s_prim && s_sec && ok_va(s_stage)) {
         /* the career's results screen is done: instead of its post-race menu
@@ -633,25 +643,55 @@ static void flow_call(uint32_t i)
     g_esp = sp + 20u;
 }
 #define F(n) static void sr7_f##n(void) { flow_call(n); }
-F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7)
-static const bo3_sr7_fn k_fthunk[BO3_SR7_FLOWS] = { sr7_f0, sr7_f1, sr7_f2, sr7_f3, sr7_f4, sr7_f5, sr7_f6, sr7_f7 };
+F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7) F(8) F(9)
+static const bo3_sr7_fn k_fthunk[BO3_SR7_FLOWS] = { sr7_f0, sr7_f1, sr7_f2, sr7_f3, sr7_f4, sr7_f5, sr7_f6, sr7_f7,
+                                                    sr7_f8, sr7_f9 };
 
 static void flow_trace_install(void)
 {
     uint32_t i;
     if (s_flow_ours)
         return;
-    s_flow_ours = title_alloc(BO3_SR7_FLOWS * 4u);
+    s_flow_ours = title_alloc(BO3_SR7_FLOWS * 8u);
     if (!s_flow_ours)
         return;
     for (i = 0; i < BO3_SR7_FLOWS; i++) {
         uint32_t obj = FLOW_MGR + k_flow_off[i];
         s_flow_vt[i] = MEM32(obj);
-        MEM32(s_flow_ours + 4u * i) = BO3_SR7_FVA_BASE + 4u * i;
-        /* a one-entry vtable each: point the object at its own entry */
-        MEM32(obj) = s_flow_ours + 4u * i;
+        /* two entries each: ours, then the class's second (a derived state
+         * calls its base's handler through it: 0x675D0, state 0x30, jumps
+         * to [vt + 4] = 0x67820) */
+        MEM32(s_flow_ours + 8u * i) = BO3_SR7_FVA_BASE + 4u * i;
+        MEM32(s_flow_ours + 8u * i + 4u) = ok_va(s_flow_vt[i]) ? MEM32(s_flow_vt[i] + 4u) : 0;
+        MEM32(obj) = s_flow_ours + 8u * i;
     }
     xnet_hle_log("[SR7] flow trace on (%u states)", BO3_SR7_FLOWS);
+}
+
+int bo3_sr7_career_on(void)
+{
+    return s_cur >= M_RACE && s_prim && s_sec;
+}
+
+int bo3_sr7_flow_send(uint32_t off, uint32_t ev, uint32_t a1, uint32_t a2, uint32_t a3)
+{
+    uint32_t i, sp0 = g_esp, a = g_eax, d = g_edx, sp, ra = 0, rd = 0;
+    for (i = 0; i < BO3_SR7_FLOWS && k_flow_off[i] != off; i++)
+        ;
+    if (i == BO3_SR7_FLOWS || !ok_va(s_flow_vt[i]))
+        return 0;
+    /* the stack a flow manager's call leaves: return address, 4 arguments */
+    sp = (sp0 - 0x40u) & ~3u;
+    MEM32(sp) = 0;
+    MEM32(sp + 4u) = ev;
+    MEM32(sp + 8u) = a1;
+    MEM32(sp + 12u) = a2;
+    MEM32(sp + 16u) = a3;
+    call_method(MEM32(s_flow_vt[i]), FLOW_MGR + off, sp, 16u, &ra, &rd);
+    g_esp = sp0;
+    g_eax = a;
+    g_edx = d;
+    return 1;
 }
 
 bo3_sr7_fn bo3_sr7_lookup(uint32_t va)
