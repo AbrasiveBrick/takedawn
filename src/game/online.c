@@ -52,6 +52,19 @@
 #include "lobbystatus.h"
 #include "xboxlive.h"               /* CREATE GAME: a public game with a code */
 #include "coopwt.h"                 /* World Tour co-op: TKCOOP, the AI rivals, its flip */
+#include "coopsr7.h"                /* spike SR7 (a test switch) */
+#include "coopsr1.h"                /* spike SR1 (a test switch) */
+void bo3_trace_flip(void);          /* tests: SR4 / SR5 (cooptrace.c) */
+void bo3_aiwatch_flip(void);
+void bo3_rrwatch_flip(void);         /* tests: TAKEDAWN_COOP_RRWATCH (cooptrace.c) */
+void bo3_sr3_racers(uint32_t world); /* spike SR3 (coopsr3.c) */
+void bo3_sr3_flip(void);
+void bo3_sr6_flip(void);            /* spike SR6 (coopsr6.c) */
+void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const uint64_t *keys, const uint8_t *colours);   /* phase 2 (coopsync.c) */
+void bo3_sync_tx_note(int len);  /* rival accuracy stats, TAKEDAWN_COOP_RXSTATS (coopsync.c) */
+void bo3_sync_flip(void);
+void bo3_res_flip(void);            /* phase 4 (coopresult.c) */
+void bo3_pause_flip(void);          /* phase 6 (coopause.c) */
 #include "languages.h"
 
 extern void BO3_SUB(sub_001D1953, sub_001D1C73, sub_001D1D13)(void);   /* the title's SetLastError (stdcall, 1 arg) */
@@ -756,6 +769,7 @@ static int xnet(uint32_t va)
     case BO3_VA(0x00339344u, 0x00339644u, 0x003396E4u): wsa_ret((uint32_t)xnet_hle_closesocket(ARG(0), &e), e, 4); return 1;
     case BO3_VA(0x0033934Fu, 0x0033964Fu, 0x003396EFu): wsa_ret((uint32_t)xnet_hle_shutdown(ARG(0), (int)ARG(1), &e), e, 8); return 1;
     case BO3_VA(0x0033935Au, 0x0033965Au, 0x003396FAu):
+        bo3_sr1_ioctl(ARG(0), ARG(1), ARG(2) ? (const uint32_t *)HP(ARG(2)) : NULL);
         wsa_ret((uint32_t)xnet_hle_ioctlsocket(ARG(0), ARG(1),
                 ARG(2) ? (uint32_t *)HP(ARG(2)) : NULL, &e), e, 12);
         return 1;
@@ -796,9 +810,20 @@ static int xnet(uint32_t va)
         return 1;
     }
     case BO3_VA(0x003393EEu, 0x003396EEu, 0x0033978Eu):
-        wsa_ret((uint32_t)xnet_hle_recvfrom(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
-                ARG(4) ? HP(ARG(4)) : NULL, ARG(5) ? (int32_t *)HP(ARG(5)) : NULL, &e), e, 24);
+    {
+        int r = xnet_hle_recvfrom(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
+                ARG(4) ? HP(ARG(4)) : NULL, ARG(5) ? (int32_t *)HP(ARG(5)) : NULL, &e);
+        /* spike SR1: our TKAI datagrams are not the title's; the next one in
+         * their place (a non-blocking socket says would-block when none) */
+        while (r > 0 && (bo3_sr1_cut() || bo3_sr1_take(ARG(0), HP(ARG(1)), r)))
+            r = xnet_hle_recvfrom(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
+                    ARG(4) ? HP(ARG(4)) : NULL, ARG(5) ? (int32_t *)HP(ARG(5)) : NULL, &e);
+        if (r > 0)
+            bo3_sr1_leak(HP(ARG(1)), r);
+        bo3_sr7_count_recv(r);
+        wsa_ret((uint32_t)r, e, 24);
         return 1;
+    }
     case BO3_VA(0x003393FDu, 0x003396FDu, 0x0033979Du):
         /* the kick's reason is added inside (tag_kick, bo3_online_init). It
          * used to be added here, and the tagged length came back to the
@@ -807,9 +832,19 @@ static int xnet(uint32_t va)
         wsa_ret((uint32_t)xnet_hle_send(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3), &e), e, 16);
         return 1;
     case BO3_VA(0x00339417u, 0x00339717u, 0x003397B7u):
-        wsa_ret((uint32_t)xnet_hle_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
-                ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5), &e), e, 24);
+    {
+        int r;
+        bo3_sr1_title_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5));
+        if (bo3_sr1_cut())
+            r = (int)ARG(2);        /* phase 5's test cut (coopsr1.h): lost on the way */
+        else
+            r = xnet_hle_sendto(ARG(0), HP(ARG(1)), (int)ARG(2), (int)ARG(3),
+                    ARG(4) ? HP(ARG(4)) : NULL, (int)ARG(5), &e);
+        bo3_sr7_count_send(r);
+        bo3_sync_tx_note((int)ARG(2));
+        wsa_ret((uint32_t)r, e, 24);
         return 1;
+    }
     case BO3_VA(0x003393DFu, 0x003396DFu, 0x0033977Fu):            /* WSARecv(s, bufs, n, pRecvd, pFlags, pOv, cb) */
     case BO3_VA(0x00339408u, 0x00339708u, 0x003397A8u): {          /* WSASend(s, bufs, n, pSent, flags, pOv, cb) */
         uint32_t bufs = ARG(1), r;
@@ -1124,10 +1159,21 @@ static void net_watch(void);
 
 void bo3_online_flip(void)
 {
+    bo3_sr7_peek();                 /* tests: TAKEDAWN_COOP_PEEK (coopsr7.h), offline too */
+    bo3_trace_flip();               /* tests: TAKEDAWN_COOP_TRACE (cooptrace.c) */
+    bo3_aiwatch_flip();             /* tests: TAKEDAWN_COOP_AIWATCH (cooptrace.c) */
+    bo3_rrwatch_flip();             /* tests: TAKEDAWN_COOP_RRWATCH (cooptrace.c), offline too */
     if (!xnet_hle_started())
         return;
     lobby_watch();
     net_watch();
+    bo3_sr7_flip();
+    bo3_sr1_flip();
+    bo3_sr3_flip();
+    bo3_sr6_flip();
+    bo3_sync_flip();
+    bo3_res_flip();
+    bo3_pause_flip();
 }
 
 /* TAKEDAWN_NET_WATCH=1 (tests, BO-357): once a second one line per peer, read
@@ -1470,6 +1516,7 @@ static void status_tick(uint32_t scr)
     in.port = 1000u + xnet_hle_port_offset();
     in.lang = status_lang();
     in.coming = bo3_stay_coming();
+    in.coop_old = bo3_coopwt_old_partner();
     np = MEM32(BO3_VA(0x005729A8u, 0x00572CB8u, 0x00572D58u));
     for (k = 1; k < in.players && k < 8; k++) {
         P = k < (int)np ? MEM32(BO3_VA(0x00572988u, 0x00572C98u, 0x00572D38u) + 4u * (uint32_t)k) : 0;
@@ -1699,36 +1746,70 @@ void bo3_online_init(void)
     }
 }
 
-/* World Tour co-op's AI rivals in an online race. sub_001AAFB0 (PAL; eax the
+/* World Tour co-op's rivals in an online race. sub_001AAFB0 (PAL; eax the
  * world, ecx the network car count, edx the AI count, [esp+4] the players)
  * builds the racer list from sub_00017570's setup descriptor (esi): with
  * network cars (online) it lists only the humans (the local car, then the
  * network cars) and never an AI car; without, the players and then edx AI
- * cars from the pool at world + 0x130790 (0x2470 each). Online with co-op
- * (or TAKEDAWN_COOP_AI=n, a test): the descriptor's AI count (+0xAC, which
- * sub_00017570's AI loop reads after this call to set the AI cars up) and
- * each AI's car key (+0x20 + 8k, player 1's from +0x10) and colour (+0x80 +
- * 4k) are set, the title's list is made, then the AI cars appended as the
- * offline branch does (slot, +0x19BC its index, the count). Each copy runs its
- * own rivals: they are not networked (tools/headless/coop/README.md). */
+ * cars from the pool at world + 0x130790 (0x2470 each).
+ * A co-op race (synced rivals, coopsync.c): on the host the event's own
+ * rivals, as its career chose them (bo3_coopwt_rivals: car keys, colours),
+ * are the AI: the descriptor's AI count (+0xAC, which sub_00017570's AI loop
+ * reads after this call to set the AI cars up), each AI's car key (+0x20 +
+ * 8k) and colour (+0x80 + 4k) are set, the title's list is made, then the AI
+ * cars appended as the offline branch does (slot, +0x19BC its index, the
+ * count). On the guest the title's list is made as it is, then the host's
+ * rivals added as network-driven proxies (bo3_sync_racers). No copy races
+ * rivals of its own (COOP_VERSION 2).
+ * TAKEDAWN_COOP_AI=n (a test, not in release builds): n AI cars in an
+ * online race that is not co-op, each copy its own, on player 1's car
+ * (spikes SR1 / SR6). */
 void bo3_coop_racers(void (*gen)(void))
 {
-    static int env = -1;
     uint32_t world = g_eax, net = g_ecx, desc = g_esi, k, c;
-    int n;
+    const uint64_t *rk = NULL;
+    const uint8_t *rc = NULL;
+    int n, nr = 0, test = 0, career;
+#ifndef BO3_RELEASE_BUILD
+    static int env = -1;
     if (env < 0) {
         const char *e = getenv("TAKEDAWN_COOP_AI");
         env = e ? atoi(e) : 0;
     }
-    n = env > 0 ? env : bo3_coopwt_ai();
+    test = env;
+#endif
+    if ((int32_t)net > 0)
+        bo3_sr7_setup(desc);        /* the career base (coopsr7.c) */
+    career = (int32_t)net > 0 && bo3_coopwt_career(NULL, NULL, NULL);
+    if (career) {
+        nr = bo3_coopwt_rivals(&rk, &rc);
+        test = 0;                   /* a co-op race's rivals are the host's alone */
+    }
+    n = test > 0 ? test : bo3_coopwt_ai();
     if (n > 4)
         n = 4;
+    if (n > 0 && test <= 0 && (n > nr || !rk || !rc)) {
+        xnet_hle_log("[COOP] racers: %d rivals asked, %d cars known: none raced", n, nr);
+        n = 0;
+    }
     if (n <= 0 || (int32_t)net <= 0 || desc < 0x10000u || desc >= 0x04000000u) {
         gen();
+        if ((int32_t)net > 0)
+            bo3_sr3_racers(world);  /* spike SR3: TAKEDAWN_COOP_SR3 (coopsr3.c) */
+        if (career)                 /* the guest's proxies of the host's rivals (coopsync.c) */
+            bo3_sync_racers(world, desc, bo3_coopwt_host(), nr, rk, rc);
         return;
     }
     MEM32(desc + 0xACu) = (uint32_t)n;
     for (k = 0; k < (uint32_t)n; k++) {
+        if (test <= 0) {
+            /* the host's rivals: the event's own cars */
+            MEM32(desc + 0x20u + 8u * k) = (uint32_t)rk[k];
+            MEM32(desc + 0x24u + 8u * k) = (uint32_t)(rk[k] >> 32);
+            MEM8(desc + 0x80u + 4u * k) = rc[k];
+            continue;
+        }
+        /* the test switch: player 1's car */
         MEM32(desc + 0x20u + 8u * k) = MEM32(desc + 0x10u);
         MEM32(desc + 0x24u + 8u * k) = MEM32(desc + 0x14u);
         MEM8(desc + 0x80u + 4u * k) = (uint8_t)((k + 1u) & 7u);
@@ -1742,5 +1823,7 @@ void bo3_coop_racers(void (*gen)(void))
     }
     MEM32(world + 0x12B79Cu) = c;   /* region: not an address (world offsets) */
     MEM32(world + 0x12B7C4u) = k;   /* region: not an address (world offsets) */
+    if (career)
+        bo3_sync_racers(world, desc, bo3_coopwt_host(), (int)k, NULL, NULL);  /* the host's rivals (coopsync.c) */
     xnet_hle_log("[COOP] racers: %u network, %u AI, %u in all", net, k, c);
 }

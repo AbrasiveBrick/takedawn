@@ -41,6 +41,7 @@ static const char *const k_text[BO3_LANG_COUNT][BO3_TXT_N] = {
     [BO3_LANG_ENGLISH][BO3_TXT_STAY_FULL] = "THE GAME IS FULL",
     [BO3_LANG_ENGLISH][BO3_TXT_STAY_OVER] = "THE GAME IS OVER",
     [BO3_LANG_ENGLISH][BO3_TXT_WAIT_RACERS] = "WAITING FOR %d MORE FROM THE RACE",
+    [BO3_LANG_ENGLISH][BO3_TXT_COOP_UPDATE] = "CO-OP: UPDATE BOTH GAMES TO THE SAME TAKEDAWN",
     [BO3_LANG_ENGLISH][BO3_TXT_BOX_NOLINK] = "Your connection to %s did not come up, so the game removed you.",
     [BO3_LANG_ENGLISH][BO3_TXT_BOX_HOST] = "The host removed you from the game.",
     [BO3_LANG_ENGLISH][BO3_TXT_BOX_HINT_MAC] = "Allow Takedawn under Local Network in System Settings, Privacy and Security.",

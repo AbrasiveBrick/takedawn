@@ -84,7 +84,12 @@ def check_config_one(problems, cfg, label):
             if nva and p.get(va_key, '').upper() == nva.upper():
                 problems.append('%s: the %s address is the NTSC-U one' % (where, label))
 
-    pair('patches', _load('config/patches.json')['patches'], _load(cfg + '/patches.json')['patches'], 'va')
+    # a target's own patches (config/<target>/patches_coop.json, PAL only:
+    # World Tour co-op) come after the ported list and have no twin
+    own = os.path.join(ROOT, cfg, 'patches_coop.json')
+    own = {q['va'] for q in json.load(open(own, encoding='utf-8'))['patches']} if os.path.exists(own) else set()
+    pal = [q for q in _load(cfg + '/patches.json')['patches'] if q.get('va') not in own]
+    pair('patches', _load('config/patches.json')['patches'], pal, 'va')
     pair('seed_functions', _load('config/seed_functions.json'), _load(cfg + '/seed_functions.json'), 'start')
     pair('spin_waits', _load('config/spin_waits.json')['sites'], _load(cfg + '/spin_waits.json')['sites'], 'va')
 

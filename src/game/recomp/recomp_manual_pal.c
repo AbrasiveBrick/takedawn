@@ -272,3 +272,75 @@ extern void sub_000CA390_gen(void);
 void sub_000CA390(void) { bo3_stay_line_first(sub_000CA390_gen); }
 void sub_000A9DE0(void) { bo3_quickplay_record(sub_000A9DE0_gen); }    /* NTSC-U sub_000A9A90 */
 #endif
+
+/* Spikes SR4 / SR5 (synced rivals): the crash and takedown functions, counted
+ * and logged under TAKEDAWN_COOP_TRACE (../cooptrace.c). PAL only. */
+extern void bo3_trace_call(int id, void (*gen)(void));
+extern void sub_0010E050_gen(void);
+extern void sub_001981A0_gen(void);
+extern void sub_00197730_gen(void);
+extern void sub_00199160_gen(void);
+extern void sub_00102B70_gen(void);
+extern void sub_00101610_gen(void);
+extern void sub_0010F6A0_gen(void);
+void sub_0010E050(void) { bo3_trace_call(0, sub_0010E050_gen); }   /* region: PAL only */
+/* synced rivals phase 3 (../coopsync.c): the victim's owner judges a
+ * takedown; the host's AI hits on the guest go to it. They call the trace. */
+extern void bo3_sync_takedown(void (*gen)(void));
+extern void bo3_sync_slam(void (*gen)(void));
+extern void bo3_sync_shunt(void (*gen)(void));
+extern void bo3_sync_contact(void (*gen)(void));
+extern void sub_00197EE0_gen(void);
+extern void sub_00198020_gen(void);
+void sub_001981A0(void) { bo3_sync_contact(sub_001981A0_gen); }   /* region: PAL only */
+void sub_00197EE0(void) { bo3_sync_slam(sub_00197EE0_gen); }   /* region: PAL only */
+void sub_00198020(void) { bo3_sync_shunt(sub_00198020_gen); }   /* region: PAL only */
+void sub_00197730(void) { bo3_trace_call(2, sub_00197730_gen); }   /* region: PAL only */
+void sub_00199160(void) { bo3_sync_takedown(sub_00199160_gen); }   /* region: PAL only */
+
+/* synced rivals phase 6 (../coopsync.c): the contact hand-off, car on car
+ * (0x112550) with the pair's collision table entry as the hand-off has it. */
+extern void bo3_sync_car_contact(void (*gen)(void));
+extern void sub_00112550_gen(void);
+void sub_00112550(void) { bo3_sync_car_contact(sub_00112550_gen); }   /* region: PAL only */
+void sub_00102B70(void) { bo3_trace_call(4, sub_00102B70_gen); }   /* region: PAL only */
+void sub_00101610(void) { bo3_trace_call(5, sub_00101610_gen); }   /* region: PAL only */
+void sub_0010F6A0(void) { bo3_trace_call(6, sub_0010F6A0_gen); }   /* region: PAL only */
+extern void sub_00115070_gen(void);
+extern void sub_00025C60_gen(void);
+void sub_00115070(void) { bo3_trace_call(7, sub_00115070_gen); }   /* region: PAL only */
+void sub_00025C60(void) { bo3_trace_call(8, sub_00025C60_gen); }   /* region: PAL only */
+/* co-op Road Rage (../coopsync.c): the guest's takedowns of rivals counted by
+ * the career's own 0x261C0 on both copies */
+extern void bo3_sync_rr_takedown(void (*gen)(void));
+extern void sub_00025F30_gen(void);
+void sub_00025F30(void) { bo3_sync_rr_takedown(sub_00025F30_gen); }   /* region: PAL only */
+/* co-op Road Rage (../coopsr7.c): the results' Road Rage lines and medal by
+ * the career's filler 0x61980, not the online one (0x62170 picks 0x61780 on
+ * the online flag 0x5A3A69) */
+extern void bo3_sr7_rr_filler(void (*gen)(void));
+extern void sub_00061780_gen(void);
+void sub_00061780(void) { bo3_sr7_rr_filler(sub_00061780_gen); }   /* region: PAL only */
+/* the career base (../coopsr7.c): the race HUD's messages read the online
+ * object's lobby flag, not the career object's bytes at the same offset */
+extern void bo3_sr7_hud_msg(void (*gen)(void));
+extern void sub_000571F0_gen(void);
+void sub_000571F0(void) { bo3_sr7_hud_msg(sub_000571F0_gen); }   /* region: PAL only */
+/* phase 3 run 4: the title's flags for the other copy after a credit between a
+ * local human and a network racer (0x197340: 0x1906D0 "racer i did it to me",
+ * 0x190700 "I did it to racer i") */
+extern void sub_001906D0_gen(void);
+extern void sub_00190700_gen(void);
+void sub_001906D0(void) { bo3_trace_call(9, sub_001906D0_gen); }   /* region: PAL only */
+void sub_00190700(void) { bo3_trace_call(10, sub_00190700_gen); }   /* region: PAL only */
+/* rival accuracy (../coopsync.c): the guest's proxies through the title's
+ * per-peer tail, right after the host's P */
+extern void bo3_sync_peer_tick(void (*gen)(void));
+extern void sub_00101FF0_gen(void);
+void sub_00101FF0(void) { bo3_sync_peer_tick(sub_00101FF0_gen); }   /* region: PAL only */
+
+/* Spike SR3 (synced rivals): the other player's car record, then its twin's
+ * copy (../coopsr3.c, TAKEDAWN_COOP_SR3). PAL only. */
+extern void bo3_sr3_record(void (*gen)(void));
+extern void sub_00100F10_gen(void);
+void sub_00100F10(void) { bo3_sr3_record(sub_00100F10_gen); }   /* region: PAL only */
