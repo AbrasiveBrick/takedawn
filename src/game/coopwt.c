@@ -37,7 +37,6 @@ extern void BO3_SUB(sub_0001BE60, sub_0001BF80, sub_0001BF70)(void);   /* CB3Pro
 #define CW_CAR_PHASE   0x134Cu      /* 1 before the GO, 2 in play, 3 finished */
 #define CW_CAR_PLACE   0x10D0u      /* int16, 1 = first */
 #define CW_CAR_TAKEDOWNS 0x113Cu    /* the takedowns the HUD shows (its takedown handler, PAL sub_000261C0) */
-#define CW_AI          4            /* rivals in a co-op race */
 
 #define CW_LOG(...) do { char _m[300]; snprintf(_m, sizeof _m, __VA_ARGS__); \
     fprintf(stderr, "[COOP] %s\n", _m); xnet_hle_log("[COOP] %s", _m); } while (0)
@@ -175,13 +174,20 @@ static int cw_offered(const coop_event_info *e)
     return e->type == COOP_RACE || (e->type == COOP_ROADRAGE && e->limits.takedowns[0]);
 }
 
+/* the events this copy can race in co-op: open on its career, and in its own
+ * event table as a Race or a Road Rage with targets (so the career base has
+ * the event's record on this copy too). A copy without the table (no
+ * Data/PrgData.bin) offers none: the host never picks an event its partner
+ * would race without the career's rules */
 static void cw_open_bits(uint8_t out[COOP_BITMAP])
 {
     int i;
     memset(out, 0, COOP_BITMAP);
-    for (i = 0; i < CW_RACE_EVENTS; i++)
-        if (CW_M8(CW_OPEN + (uint32_t)i))
+    for (i = 0; i < CW_RACE_EVENTS; i++) {
+        const coop_event_info *e = bo3_coop_find(s_tab, s_ntab > 0 ? s_ntab : 0, i);
+        if (CW_M8(CW_OPEN + (uint32_t)i) && e && cw_offered(e))
             bo3_coop_bit_set(out, i);
+    }
 }
 
 static int cw_stored(int ev)
@@ -323,7 +329,7 @@ void bo3_coopwt_packet(uint32_t from, const uint8_t *d, int len)
     ev = bo3_coop_recv(&s_peer, d, len);
     switch (ev) {
     case CE_READY: CW_LOG("both HELLOs through"); break;
-    case CE_OLD: CW_LOG("the partner is an older Takedawn: no co-op, a plain race"); break;
+    case CE_OLD: CW_LOG("the partner is an older Takedawn (another co-op version): no race, both told to update"); break;
     case CE_PICKED: CW_LOG("the host picked event %u (race %u)", s_peer.pick.event, s_peer.race); break;
     case CE_DONE:
     case CE_LATE:
@@ -390,7 +396,7 @@ int bo3_coopwt_host_frame(uint32_t scr, int players, int idle)
         CW_LOG("host: the partner is here: HELLO");
     }
     if (s_peer.partner == CP_OLD)
-        return -1;                      /* an older partner: the plain game and its vote */
+        return 0;                       /* an older partner: no picker, no race (the lobby line says update) */
     if (players < 2 || !s_peer.ready || s_peer.partner != CP_COOP)
         return 0;
     return 1;
@@ -422,12 +428,22 @@ void bo3_coopwt_voted(uint32_t scr, int track)
                 CW_LOG("host: event %u picked (race %u), track %d, %s", e[k]->id, s_peer.race, track,
                        e[k]->type == COOP_ROADRAGE ? "Road Rage" : "Race");
                 if (bo3_sync_on()) {
-                    /* synced rivals (phase 2): the event's own, to the guest */
+                    /* synced rivals: the event's own, as the host's career
+                     * chose them, to the guest. A rival without a car is
+                     * left out, never given someone else's (both copies then
+                     * have the same list: the host's AI, the guest's proxies) */
                     uint64_t keys[COOP_RIVALS];
                     uint8_t col[COOP_RIVALS];
-                    int n = bo3_sync_rivals(e[k]->stage_key, keys, col, COOP_RIVALS);
-                    bo3_coop_set_rivals(&s_peer, keys, col, n);
-                    CW_LOG("host: %d rivals to the guest", n);
+                    int n = bo3_sync_rivals(e[k]->stage_key, keys, col, COOP_RIVALS), j, m = 0;
+                    for (j = 0; j < n; j++)
+                        if (keys[j]) {
+                            keys[m] = keys[j];
+                            col[m++] = col[j];
+                        }
+                    if (m != n)
+                        CW_LOG("host: %d of the event's %d rivals have no car: left out", n - m, n);
+                    bo3_coop_set_rivals(&s_peer, keys, col, m);
+                    CW_LOG("host: %d rivals to the guest", m);
                 }
             }
             return;
@@ -437,7 +453,19 @@ void bo3_coopwt_voted(uint32_t scr, int track)
 
 int bo3_coopwt_holds_start(void)
 {
-    return s_on && s_host && s_peer.partner == CP_COOP && !(s_peer.phase == CS_PICKED && bo3_coop_pick_ready(&s_peer));
+    /* a co-op game races only with a partner on this co-op version, its event
+     * picked and acked: an older partner (v1's local rivals, or a Takedawn
+     * from before co-op) holds it for good, the lobby line says update */
+    if (!s_on || !s_host)
+        return 0;
+    if (s_peer.partner == CP_OLD)
+        return 1;
+    return s_peer.partner == CP_COOP && !(s_peer.phase == CS_PICKED && bo3_coop_pick_ready(&s_peer));
+}
+
+int bo3_coopwt_old_partner(void)
+{
+    return s_on && s_peer.partner == CP_OLD;
 }
 
 void bo3_coopwt_flip(void)
@@ -448,7 +476,7 @@ void bo3_coopwt_flip(void)
         return;
     ev = bo3_coop_tick(&s_peer);
     if (ev == CE_OLD)
-        CW_LOG("no HELLO from the partner: an older Takedawn, a plain race");
+        CW_LOG("no HELLO from the partner: an older Takedawn, no race, both told to update");
     else if (ev == CE_DONE) {
         CW_LOG("medals: mine %d, the partner's %s, team %d", s_peer.mine, s_peer.fallback ? "never came" : "in",
                s_peer.team);
@@ -509,13 +537,13 @@ void bo3_coopwt_flip(void)
 
 int bo3_coopwt_ai(void)
 {
-    /* the career base (coopsr7.c) races the two humans alone for now; the
-     * event's own rivals come with the synced rivals (plan phase 2) */
-    if (bo3_coopwt_career(NULL, NULL, NULL))
-        /* the career base: the host's rivals with synced rivals (phase 2,
-         * coopsync.c: the guest shows them as proxies), else none */
-        return bo3_sync_on() && s_host ? s_peer.nriv : 0;
-    return s_on && s_peer.partner == CP_COOP ? CW_AI : 0;
+    /* the rivals are the host's alone: its career's own for the event, raced
+     * by its AI; the guest shows them as proxies (coopsync.c). No copy runs
+     * rivals of its own (v1's local rivals are gone: COOP_VERSION 2). Only a
+     * development build's TAKEDAWN_COOP_SYNC=0 races the two humans alone */
+    if (bo3_coopwt_career(NULL, NULL, NULL) && s_host && bo3_sync_on())
+        return s_peer.nriv;
+    return 0;
 }
 
 int bo3_coopwt_stagehed(uint64_t key, uint8_t *out, int cap)

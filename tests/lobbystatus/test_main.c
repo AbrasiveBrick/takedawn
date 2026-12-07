@@ -45,6 +45,21 @@ int main(void)
     bo3_status_line(&in, m, sizeof m);
     CHECK(strcmp(m, "WAITING FOR THE HOST") == 0);
 
+    /* World Tour co-op with a partner on another version: no race, update,
+     * whatever else the lobby says, the code kept in front */
+    base(&in);
+    in.host = 1;
+    in.players = 2;
+    in.ready[0] = 3; in.ready[1] = 3;
+    in.coop_old = 1;
+    in.code = "K7MXP";
+    bo3_status_line(&in, m, sizeof m);
+    CHECK(strcmp(m, "CODE K7MXP - CO-OP: UPDATE BOTH GAMES TO THE SAME TAKEDAWN") == 0 && strlen(m) <= 63);
+    in.host = 0;
+    in.voting = 1;
+    bo3_status_line(&in, m, sizeof m);
+    CHECK(strstr(m, "UPDATE BOTH GAMES") != NULL);
+
     /* the countdown wins over everything */
     base(&in);
     in.host = 1;

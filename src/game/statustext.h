@@ -51,6 +51,8 @@ enum {
     BO3_TXT_STAY_OVER,      /* "THE GAME IS OVER" */
     /* ... and the game lobby's line while players of the race are still on the way */
     BO3_TXT_WAIT_RACERS,    /* "WAITING FOR %d MORE FROM THE RACE" */
+    /* World Tour co-op: the partner's Takedawn has another co-op version (coopwt.c) */
+    BO3_TXT_COOP_UPDATE,    /* "CO-OP: UPDATE BOTH GAMES TO THE SAME TAKEDAWN" */
     /* the title's own kick box ("You have been kicked out of the room."), said
      * with the reason instead (lobbystatus.c bo3_status_kick_box). Sentence
      * case: the box's font has both, and it wraps the text itself. */

@@ -76,18 +76,74 @@ void bo3_sr1_ioctl(uint32_t s, uint32_t cmd, const uint32_t *argp)
 extern int bo3_sync_on(void);
 extern int bo3_sync_take(const void *buf, int len);
 
+#if SR1_BUILT
+#define CUT_MAX 4
+static struct { unsigned at, len; } s_cut[CUT_MAX];
+static int s_ncut = -1, s_cut_was;
+static unsigned long long s_race_t0;
+static uint32_t s_last_phase;
+#endif
+
+int bo3_sr1_cut(void)
+{
+#if SR1_BUILT
+    unsigned long long now, t;
+    uint32_t ph;
+    int k, in = 0;
+    if (s_ncut < 0) {
+        const char *e = getenv("TAKEDAWN_COOP_TEST_CUT");
+        s_ncut = 0;
+        while (e && *e && s_ncut < CUT_MAX) {
+            unsigned a, d;
+            if (sscanf(e, "%u:%u", &a, &d) == 2 && d > 0) {
+                s_cut[s_ncut].at = a;
+                s_cut[s_ncut++].len = d;
+                xnet_hle_log("[CUT] test: the race link cut %u s into the race, for %u s", a, d);
+            }
+            e = strchr(e, ',');
+            if (e) e++;
+        }
+    }
+    if (!s_ncut || !g_xbox_mem_offset)
+        return 0;
+    ph = MEM32(P1_PHASE);
+    now = wall_ms();
+    if (ph == 2u && s_last_phase != 2u && s_last_phase != 3u)
+        s_race_t0 = now;            /* a new race (the network thread may see it first: either clock is fine) */
+    if (ph != s_last_phase)
+        s_last_phase = ph;
+    if (s_race_t0 && ph >= 2u && ph <= 3u) {
+        t = now - s_race_t0;
+        for (k = 0; k < s_ncut; k++)
+            if (t >= 1000ull * s_cut[k].at && t < 1000ull * (s_cut[k].at + s_cut[k].len))
+                in = 1;
+    }
+    if (in != s_cut_was) {
+        s_cut_was = in;
+        xnet_hle_log("[CUT] test: the race link %s (wall ms %llu, frame %u)", in ? "cut" : "back", now,
+                     MEM32(0x004A20A4u));
+    }
+    return in;
+#else
+    return 0;
+#endif
+}
+
 int bo3_link_send(const void *buf, int len)
 {
     int e = 0;
     if (!s_have)
         return 0;
+    if (bo3_sr1_cut())
+        return len;                 /* the test's cut: lost on the way */
     return xnet_hle_sendto(s_sock, buf, len, 0, s_to, s_tolen, &e) == len;
 }
 
 void bo3_sr1_title_sendto(uint32_t s, const void *buf, int len, const void *to, int tolen)
 {
     (void)buf;
-    if ((!on() && !bo3_sync_on()) || !to || tolen < 8 || tolen > 16 || !racing() || len < 16 || len > 200)
+    /* the race link: the spike's, or a co-op race's (synced rivals) */
+    if ((!on() && !(bo3_sync_on() && bo3_coopwt_career(NULL, NULL, NULL))) || !to || tolen < 8 || tolen > 16 || !racing() || len < 16 || len > 200)
         return;
     if (!s_have || s != s_sock || memcmp(s_to, to, (size_t)tolen)) {
         memcpy(s_to, to, (size_t)tolen);

@@ -145,21 +145,31 @@ own career moves on: the event counts on both saves.
   timer, as the track vote's box: when it runs out, one of them is taken).
   The partner has no box and follows. The race starts by itself once the
   event is set on both copies.
-- The race has the two players and **four AI rivals**. Each copy runs its own
-  rivals: the other player is the same on both screens, but the rivals are
-  not, so places can differ.
-- At the finish each copy turns its place into a medal (1st gold, 2nd
-  silver, 3rd bronze) and sends it to the other one. **Both players get the
-  better medal.** A stored medal only ever goes up. It goes into the career
+- Each copy plays the event as the career does (its rules, HUD, results and
+  medal screens), with the online race's link kept underneath.
+- The race has the two players and **the event's own rivals**, picked by the
+  host's career as single player picks them. The host's copy races them; the
+  partner's copy shows them the way it shows the other player's car, so both
+  screens have the same rivals, crashes and takedowns.
+- The host's copy settles **one result** for both from each car's finish
+  time on its owner's copy: both players see the same places. Each copy turns
+  the place (in Road Rage, its takedowns) into a medal and sends it to the
+  other one. **Both players get the better medal.** A stored medal only ever goes up. It goes into the career
   before the online autosave after the results, so it is saved with it, and
   whatever the medal opens opens. If the other player's medal never comes
   (they left, or they finish more than 10 seconds later), your own stands
   first and theirs still raises it if it arrives before your save.
 - After the race both players are back in the same lobby (stay together) and
   the host chooses the next event.
-- Road Rage and the other event types are not on offer yet.
-- Both players need a Takedawn with co-op. With an older one the game is a
-  plain race and no medal is written.
+- If the host leaves mid-race, the partner's race ends the way an online
+  race ends for a player still out there, with no medal.
+- Race and Road Rage events are on offer; the other event types are not yet.
+- Both players need the same co-op version of Takedawn. With an older one
+  (one whose co-op ran its own rivals on each copy, or one without co-op) the
+  co-op race never starts: a host on this version holds the start, and
+  this version's lobby top line says to update both games. The older copy
+  can't say so; as host it may still start a plain online race, with no
+  rivals and no medal.
 
 ## What goes over the network
 

@@ -35,6 +35,11 @@ static int all_cars(const bo3_status_in *in)
 static void status_text(const bo3_status_in *in, char *out, size_t n)
 {
     /* most urgent first */
+    if (in->coop_old) {
+        /* a co-op game with a partner on another version never starts */
+        snprintf(out, n, "%s", bo3_statustext(in->lang, BO3_TXT_COOP_UPDATE));
+        return;
+    }
     if (in->countdown > 0) {
         snprintf(out, n, bo3_statustext(in->lang, BO3_TXT_STARTING_IN), in->countdown);
         return;

@@ -26,5 +26,13 @@ void bo3_sr1_ioctl(uint32_t s, uint32_t cmd, const uint32_t *argp);
 void bo3_sr1_flip(void);
 /* a TKAI datagram reached the title (it must not): counted */
 void bo3_sr1_leak(const void *buf, int len);
+/* phase 5's link cut, a test (TAKEDAWN_COOP_TEST_CUT=s:d, not in release
+ * builds): 1 while this copy's race link is cut. Every UDP datagram of the
+ * title's (online.c's sendto / recvfrom hooks) and ours (bo3_link_send)
+ * is dropped then, both ways, from s seconds after this copy's race start
+ * (player 1 racing) for d seconds; s:d,s2:d2 for several windows. The
+ * lobby's TCP and the toolkit's own side channel (vote, VK_COOP) are not
+ * cut: the title's link state and silent flag are what the test is about */
+int  bo3_sr1_cut(void);
 
 #endif
