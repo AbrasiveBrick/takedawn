@@ -88,6 +88,7 @@ static unsigned long long s_hit_last[5][6][6];      /* a repeated hit, at most e
 extern void sub_00102B70(void);
 extern void bo3_trace_call(int id, void (*gen)(void));   /* cooptrace.c: counts, then runs it */
 extern int bo3_res_take(const void *buf, int len);
+extern void bo3_pace_start(void);
 extern void bo3_res_begin(int role);
 static unsigned s_named_host;           /* the host's rivals whose names were logged */         /* each racer's last crash state logged */
 
@@ -109,6 +110,8 @@ static void crash_note(int racer, uint32_t a, uint32_t b, uint32_t c, uint32_t d
     xnet_hle_log("[SYNC] racer %d: car crashed %u state %u; record crashed %u state %u; wall %llu frame %u",
                  racer, a, b, c, d, wall_ms(), MEM32(FRAME));
 }
+
+int bo3_sync_role(void) { return s_role; }
 
 int bo3_sync_on(void)
 {
@@ -240,6 +243,7 @@ void bo3_sync_racers(uint32_t world, uint32_t desc, int host, int rivals, const 
     if (host) {
         s_role = 1;
         s_named_host = 0;
+        bo3_pace_start();               /* phase 6: the rivals pace the leading human (coopace.c) */
         xnet_hle_log("[SYNC] host: %d rivals of ours, records to the guest", rivals);
         return;
     }
