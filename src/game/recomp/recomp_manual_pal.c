@@ -321,6 +321,11 @@ void sub_00025F30(void) { bo3_sync_rr_takedown(sub_00025F30_gen); }   /* region:
 extern void bo3_sr7_rr_filler(void (*gen)(void));
 extern void sub_00061780_gen(void);
 void sub_00061780(void) { bo3_sr7_rr_filler(sub_00061780_gen); }   /* region: PAL only */
+/* the career base (../coopsr7.c): the race HUD's messages read the online
+ * object's lobby flag, not the career object's bytes at the same offset */
+extern void bo3_sr7_hud_msg(void (*gen)(void));
+extern void sub_000571F0_gen(void);
+void sub_000571F0(void) { bo3_sr7_hud_msg(sub_000571F0_gen); }   /* region: PAL only */
 /* phase 3 run 4: the title's flags for the other copy after a credit between a
  * local human and a network racer (0x197340: 0x1906D0 "racer i did it to me",
  * 0x190700 "I did it to racer i") */

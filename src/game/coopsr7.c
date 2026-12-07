@@ -586,14 +586,40 @@ extern void sub_00061980(void);
 void bo3_sr7_rr_filler(void (*gen)(void))
 {
     if (s_cur == M_RR && s_type_stage && ok_va(g_esi)) {
-        xnet_hle_log("[SR7] road rage results: the career's filler 0x61980 (career lines %u, end %u, step %d)",
-                     MEM8(g_esi + 0xD0u), MEM32(0x0073BBB8u), (int)MEM32(0x0073BC24u));
+        /* rrc2: the lines alone left the online table: the screen's layout
+         * follows the online flags 0x61FF0 copied in (+0xD6, +0xD3 from
+         * [0x5A3A69]); single player's results have them clear */
+        xnet_hle_log("[SR7] road rage results: the career's filler 0x61980 (career lines %u, end %u, step %d; "
+                     "online flags +D6 %u +D3 %u cleared)", MEM8(g_esi + 0xD0u), MEM32(0x0073BBB8u),
+                     (int)MEM32(0x0073BC24u), MEM8(g_esi + 0xD6u), MEM8(g_esi + 0xD3u));
+        MEM8(g_esi + 0xD6u) = 0;
+        MEM8(g_esi + 0xD3u) = 0;
         sub_00061980();             /* in 0x61780's place: same esi, same return */
         xnet_hle_log("[SR7] road rage results: line %08x, kind %u, medal %d", MEM32(g_esi + 4u), MEM32(g_esi + 0xCu),
                      (int)MEM32(g_esi + 0xC4u));
         return;
     }
     gen();
+}
+
+/* the race HUD's messages (wrapper on 0x571F0, recomp_manual_pal.c). In an
+ * online session it reads the stage's mode + 0x5C as the online object's
+ * "back to the lobby" flag (0x57C4D) and counts down ACCES AU LOBBY DANS n SEC.
+ * With the career's object as the stage's mode that byte is the low byte of
+ * Road Rage's spawn timer for racer 3 (+0x50 + 4 * 3): non-zero once a rival
+ * has spawned (rrc2: the host's HUD only, the guest runs no spawner). For the
+ * call the byte is the online object's own; the timer is put back after */
+void bo3_sr7_hud_msg(void (*gen)(void))
+{
+    uint32_t prim = s_prim, keep;
+    if (s_cur < M_RACE || !prim || !s_sec || !ok_va(s_stage) || MEM32(s_stage + STAGE_MODE) != prim) {
+        gen();
+        return;
+    }
+    keep = MEM32(prim + 0x5Cu);
+    MEM8(prim + 0x5Cu) = MEM8(s_sec + 0x5Cu);
+    gen();
+    MEM32(prim + 0x5Cu) = keep;
 }
 
 static void slot_call(uint32_t slot)

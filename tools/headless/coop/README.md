@@ -1432,3 +1432,34 @@ is out; then both `road rage results: the career's filler` with the career's
 medal line on both screens; `finished (end e) ... medal step` on both, team
 medal in both saves (peek.sh), no "never came", no "host left". If the HUD
 or the pause menu looks wrong, note it with a frame.
+
+### Run rrc2 (2026-12-07) and step 3 (code, not run)
+
+rrc2 passed: targets 5/3/1 (`targets 1 3 5` at 0x3C87D4), the TEMPS 3:00
+countdown on both HUDs, the career's medal card at the next intro, the
+two-human hold on the host, the career's filler on both, both medals in, no
+"never came". The start line twice per race is the title's: the load calls
++0x6C twice (flows 18 -> 30 -> 18 -> 30, both from 0x16AE5); the type and
+the event record go in once. Two faults, step 3 (**needs regen**, a wrapper
+on 0x571F0):
+- **ACCES AU LOBBY DANS 0 SEC on the host's HUD while racing.** The HUD's
+  message picker 0x571F0, online, reads the stage's mode + 0x5C as the online
+  object's lobby flag (0x57C4D) and counts down. With the career object as the
+  mode, +0x5C is the low byte of Road Rage's spawn timer for racer 3 (+0x50[3],
+  0x25910): non-zero once rivals spawn, so the host only (the guest runs no
+  spawner). The wrapper gives the call the online object's byte, then puts the
+  timer back. (+0x5D, the go-on byte, is read the same way by the online
+  results pages 0x88190 / 0x8A980, which run after the post-race puts the
+  online object back.)
+- **The results screen stayed the online table** although 0x61980 ran: the
+  lines are the filler's, the layout follows the online flags 0x61FF0 copied
+  in (+0xD6, +0xD3 from [0x5A3A69]). In a co-op career Road Rage the filler
+  wrapper clears them, as single player has them. Log: `online flags +D6 1 +D3
+  1 cleared`. The co-op Race goes through the same table: same change to do
+  for it once this passes.
+
+Run `rrc3` (after regen): as rrc2. Pass: no lobby countdown on either HUD
+while racing; both results screens single player's Road Rage page (the
+career's lines, the medal, no online table), then the online post-race (stay
+together) as before; medals as rrc2. A run with a takedown or two (or
+`TAKEDAWN_COOP_TEST_TD` on a rival) would show the in-race medal banners.
