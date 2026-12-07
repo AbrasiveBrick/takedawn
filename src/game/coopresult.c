@@ -89,7 +89,7 @@ extern int bo3_coopwt_result_get(uint8_t *place, uint8_t *final);
 #define BIG       1.0e30f
 
 static int s_role;                  /* 1 host, 2 guest; 0 off */
-static int s_started, s_sent_mine, s_abandon, s_n;
+static int s_started, s_sent_mine, s_abandon, s_gone_after, s_n;
 static uint32_t s_scratch, s_host_p, s_host_id;
 static coop_board s_board;
 static uint8_t s_place[COOP_RACERS], s_final, s_applied[COOP_RACERS];
@@ -168,7 +168,7 @@ int bo3_res_on(void) { return s_role != 0; }
 void bo3_res_begin(int role)
 {
     s_role = RES_BUILT && bo3_sync_on() ? role : 0;
-    s_started = s_sent_mine = s_abandon = 0;
+    s_started = s_sent_mine = s_abandon = s_gone_after = 0;
     s_final = s_ai_have = s_in_done = s_fin_logged = 0;
     s_in_have = 0;
     s_guest_acked = 0;
@@ -336,13 +336,25 @@ static void guest_step(void)
         s_final |= final;
     }
     apply_places();
-    /* the host left before our place was final: the race is over for us */
-    if (!s_abandon && !(s_final >> 1 & 1)) {
+    /* the host left before our place was final. While our human still
+     * races: the race is over for us (no result, no medal). Once our human
+     * has finished (its result sent), the host leaving is not a mid-race
+     * leave (a Road Rage host that wrecked early and went back to re-make
+     * the game, stay-together): our place stays the one we have, the
+     * results go on, staying together is untouched. */
+    if (!s_abandon && !s_gone_after && !(s_final >> 1 & 1)) {
         uint32_t p = peer0();
         if (!p || p != s_host_p || (MEM32(HOST_ID) != s_host_id && MEM32(HOST_ID) == MEM32(MY_ID))) {
-            s_abandon = 1;
-            xnet_hle_log("[RESULT] guest: the host left mid-race (peer %08x, host id %08x -> %08x, ours %08x): "
-                         "no result, no medal", p, s_host_id, MEM32(HOST_ID), MEM32(MY_ID));
+            if (s_sent_mine && finished(me)) {
+                s_gone_after = 1;
+                xnet_hle_log("[RESULT] guest: the host left after our finish (peer %08x, host id %08x -> %08x, "
+                             "ours %08x): not mid-race; our place stays %d", p, s_host_id, MEM32(HOST_ID),
+                             MEM32(MY_ID), (int16_t)MEM16(me + R_RS));
+            } else {
+                s_abandon = 1;
+                xnet_hle_log("[RESULT] guest: the host left mid-race (peer %08x, host id %08x -> %08x, ours %08x): "
+                             "no result, no medal", p, s_host_id, MEM32(HOST_ID), MEM32(MY_ID));
+            }
         }
     }
     /* our clock and the results we applied, 10 Hz */
@@ -461,6 +473,8 @@ int bo3_res_hold(void)
         return 0;
     if (s_abandon)
         return 1;
+    if (s_gone_after)
+        return 0;               /* the host left after our finish: no shared place will come */
     return !(s_final >> mine() & 1) || !s_applied[mine()];
 }
 
@@ -497,5 +511,8 @@ int bo3_res_place(void)
         return 0;
     if (s_abandon)
         return -1;
-    return (s_final >> mine() & 1) && s_applied[mine()] ? s_place[mine()] : 0;
+    if ((s_final >> mine() & 1) && s_applied[mine()])
+        return s_place[mine()];
+    /* the host left after our finish: the place the title gave us */
+    return s_gone_after ? (int16_t)MEM16(P1 + R_RS) : 0;
 }
